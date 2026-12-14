@@ -36,9 +36,13 @@ def merge_flows(flows: list[FlowSpec], *, name: str, title: str) -> FlowSpec:
         raise FlowError(f"Cannot merge flows from different projects: {projects}")
     beats = [beat for f in flows for beat in f.beats]
     first = flows[0]
+    # a script's opening belongs to whichever flow opens the reel, its wrap-up to the last
+    intro = next((f.intro_say for f in flows if f.intro_say is not None), None)
+    outro = next((f.outro_say for f in reversed(flows) if f.outro_say is not None), None)
     return FlowSpec(
         version=1, name=name, title=title, project=first.project,
-        locale=first.locale, viewport=first.viewport, beats=beats,
+        locale=first.locale, viewport=first.viewport,
+        intro_say=intro, outro_say=outro, beats=beats,
     )
 
 

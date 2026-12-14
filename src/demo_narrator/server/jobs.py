@@ -88,10 +88,51 @@ def _handle_generate(ctx: JobContext) -> dict[str, Any]:
     }
 
 
+def _handle_generate_script(ctx: JobContext) -> dict[str, Any]:
+    from ..demo.decision import create_decision_backend
+    from ..demo.runner import ensure_session
+    from ..demo.script import generate_script_flow, parse_script
+
+    profile = ctx.profile()
+    profiles_dir = ctx.config.resolve("profiles")
+    name = str(ctx.params["name"])
+    text = str(ctx.params["script"])
+    # saved beside the hints: the script is the source a later regeneration reruns
+    script_path = profiles_dir / profile.name / "scripts" / f"{name}.md"
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    script_path.write_text(text, encoding="utf-8")
+    script = parse_script(text, default_title=name.replace("-", " ").title())
+
+    ctx.log("generate", "validating session (auto-refreshes if expired)")
+    storage_state = ensure_session(profile)
+    sections = ctx.params.get("sections")
+    max_steps = ctx.params.get("max_steps")
+    flow, target = generate_script_flow(
+        profile, script, create_decision_backend(ctx.config.claude, ctx.secrets),
+        storage_state=storage_state, name=name,
+        flows_dir=profiles_dir / profile.name / "flows", profiles_dir=profiles_dir,
+        only={int(n) for n in sections} if sections else None,
+        max_steps=int(max_steps) if max_steps else None,
+        parallel=int(ctx.params.get("parallel") or 4),
+        resume=bool(ctx.params.get("resume")),
+        on_progress=ctx.log,
+    )
+    ctx.log("generate", f"flow written: {target.name} ({len(flow.beats)} beats)")
+    result: dict[str, Any] = {
+        "flow": flow.name,
+        "file": str(target),
+        "beats": len(flow.beats),
+        "steps": len(flow.flat_steps()),
+    }
+    render = ctx.params.get("render")
+    if render:  # script -> video in one job: record the flow just written
+        ctx.log("render", f"recording {len(flow.beats)} beats")
+        result.update(_render_flow(ctx, profile, flow, render if isinstance(render, dict) else {}))
+    return result
+
+
 def _handle_render(ctx: JobContext) -> dict[str, Any]:
-    from ..demo.build import build_demo
     from ..demo.flow import load_flow, merge_flows
-    from ..ffmpeg import FFmpeg
 
     profile = ctx.profile()
     profiles_dir = ctx.config.resolve("profiles")
@@ -111,20 +152,31 @@ def _handle_render(ctx: JobContext) -> dict[str, Any]:
         paths.append(p)
     flows = [load_flow(p) for p in paths]
 
-    sprint_raw = ctx.params.get("sprint")
-    sprint = int(sprint_raw) if sprint_raw is not None and sprint_raw != "" else None
+    sprint = _sprint_param(ctx.params)
     if len(flows) == 1:
         flow = flows[0]
     else:
         stem = f"sprint-{sprint}-demo" if sprint else "combined-demo"
         flow = merge_flows(flows, name=stem, title=stem.replace("-", " ").title())
+    return _render_flow(ctx, profile, flow, ctx.params)
+
+
+def _sprint_param(params: dict[str, Any]) -> int | None:
+    raw = params.get("sprint")
+    return int(raw) if raw is not None and raw != "" else None
+
+
+def _render_flow(ctx: JobContext, profile: Any, flow: Any, opts: dict[str, Any]) -> dict[str, Any]:
+    """Record + assemble ``flow`` and add it to the library (render options in ``opts``)."""
+    from ..demo.build import build_demo
+    from ..ffmpeg import FFmpeg
 
     art = build_demo(
         profile, flow, ctx.config, ctx.secrets,
-        provider_name=ctx.params.get("provider") or None,
-        captions=bool(ctx.params.get("captions", True)),
-        bookends=bool(ctx.params.get("bookends", True)),
-        sprint=sprint,
+        provider_name=opts.get("provider") or None,
+        captions=bool(opts.get("captions", True)),
+        bookends=bool(opts.get("bookends", True)),
+        sprint=_sprint_param(opts),
         on_progress=ctx.log,
     )
     ffmpeg = FFmpeg(ctx.config.ffmpeg.ffmpeg_path, ctx.config.ffmpeg.ffprobe_path)
@@ -241,6 +293,7 @@ def _handle_onboard(ctx: JobContext) -> dict[str, Any]:
 
 HANDLERS: dict[str, Handler] = {
     "generate": _handle_generate,
+    "generate_script": _handle_generate_script,
     "render": _handle_render,
     "session": _handle_session,
     "session_interactive": _handle_session_interactive,

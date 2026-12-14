@@ -5,6 +5,6 @@ path. Azure DevOps is the first provider; the seam is the place Jira/GitHub
 land later.
 """
 
-from .azure_devops import AzureDevOpsTracker, Sprint, WorkItemSummary, tracker_from_profile
+from .azure_devops import AzureDevOpsTracker, Sprint, Team, WorkItemSummary, tracker_from_profile
 
-__all__ = ["AzureDevOpsTracker", "Sprint", "WorkItemSummary", "tracker_from_profile"]
+__all__ = ["AzureDevOpsTracker", "Sprint", "Team", "WorkItemSummary", "tracker_from_profile"]

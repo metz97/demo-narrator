@@ -110,7 +110,7 @@ function loadRun(project) {
     if (saved) { run = saved; return run; }
   } catch { /* corrupt state just starts a fresh run */ }
   run = {
-    project, sprint: null, sprintNum: null, tasks: [],
+    project, team: null, sprint: null, sprintNum: null, tasks: [],
     maxSteps: 14, polish: true,
     flows: [], captions: true, bookends: true, provider: null,
     generated: [],
@@ -140,6 +140,7 @@ function route() {
     if (parts[1] === "flow" && parts[2]) return renderFlowEditor(project, parts[2]);
     if (parts[1] === "profile") return renderProfileEditor(project);
     if (parts[1] === "setup") return renderSetupAssistant(project);
+    if (parts[1] === "script") return renderScriptRun(project);
     if (parts[1] === "run") return renderWizard(project, Number(parts[2] || 1));
     return (location.hash = `#/p/${enc(project)}/run/1`);
   }
@@ -219,6 +220,7 @@ function projectCard(p) {
       <div class="row tight" data-actions>
         <a class="btn sm" href="#/p/${enc(p.name)}/profile">Profile</a>
         <button class="sm" data-refresh>Refresh session</button>
+        <a class="btn sm" href="#/p/${enc(p.name)}/script">From a script</a>
         <button class="sm primary" data-start>Start a run</button>
       </div>
     </div>
@@ -340,6 +342,10 @@ function describeJob(j) {
     const ids = p.task_id ?? (p.tasks || []).map((t) => t.id).join(", ");
     return `${p.project || ""}${ids ? ` · task ${ids}` : ""}${p.max_steps ? ` · max_steps ${p.max_steps}` : ""}${p.polish ? " · polish" : ""}`;
   }
+  if (j.kind === "generate_script") {
+    return `${p.project || ""} · script "${p.name || ""}"${p.render ? " → video" : " → flow"}${
+      p.sections ? ` · sections ${p.sections.join(", ")}` : ""} · ${p.parallel || 1} at once`;
+  }
   if (j.kind === "render") {
     return `${p.project || ""} · ${(p.flows || []).length} flow${(p.flows || []).length === 1 ? "" : "s"}${p.sprint ? ` · sprint ${p.sprint}` : ""}`;
   }
@@ -405,9 +411,10 @@ async function stepWorkItems(project) {
     <div class="pagehead">
       <div>
         <h1>What shipped this sprint?</h1>
-        <p>Each selected item becomes one <span class="mono">generate</span> job → one flow with a beat per task.</p>
+        <p>Each selected item becomes one <span class="mono">generate</span> job → one flow with a beat per task.
+          Already have a talk track? <a class="link" href="#/p/${enc(project)}/script">Paste a script instead →</a></p>
       </div>
-      <div class="actions" id="sprintPick"><span class="muted">Loading sprints…</span></div>
+      <div class="actions" id="trackerPick"><span class="muted">Loading teams…</span></div>
     </div>
     <div class="card pad0">
       <div class="cardhead" style="gap:12px">
@@ -446,26 +453,87 @@ async function stepWorkItems(project) {
     goStep(project, 2);
   }, { busyLabel: "Starting…" });
 
+  await renderPickers(project);
+}
+
+/* Team + sprint pickers. Each team has its own iterations and area paths, so
+   changing the team re-lists the sprints and the work items under them. */
+async function renderPickers(project) {
+  const box = document.getElementById("trackerPick");
+  let teams = [];
   try {
-    const sprints = await api(`/api/projects/${enc(project)}/sprints`);
-    const box = document.getElementById("sprintPick");
-    box.innerHTML = `<select id="sprint">${sprints.map((s) =>
-      `<option value="${esc(s.name)}" ${s.name === run.sprint || (!run.sprint && s.timeframe === "current") ? "selected" : ""}>${
-        esc(s.name)}${s.timeframe === "current" ? " · current" : ""}</option>`).join("")}</select>`;
-    const sel = document.getElementById("sprint");
-    sel.onchange = () => { run.sprint = sel.value; rememberSprintNumber(); saveRun(); loadTasks(project, sel.value); };
-    run.sprint = sel.value;
-    rememberSprintNumber();
-    saveRun();
-    if (sel.value) loadTasks(project, sel.value);
+    teams = await api(`/api/projects/${enc(project)}/teams`);
+  } catch {
+    // A PAT without project-team read still lists sprints for the profile's
+    // team — fall back to the sprint picker alone rather than blocking.
+  }
+  if (teams.length && run.team == null) {  // == also catches runs saved before the team picker
+    const preset = teams.find((t) => t.default);
+    run.team = preset ? preset.name : "";
+  }
+  const teamOpts = teams.length ? `
+    <label class="field"><span>team</span>
+      <select id="team">
+        ${teams.some((t) => t.default) ? "" :
+          `<option value="" ${run.team ? "" : "selected"}>project default</option>`}
+        ${teams.map((t) => `<option value="${esc(t.name)}" ${t.name === run.team ? "selected" : ""}${
+          t.description ? ` title="${esc(t.description)}"` : ""}>${esc(t.name)}</option>`).join("")}
+      </select></label>` : "";
+  box.innerHTML = `${teamOpts}
+    <label class="field"><span>sprint</span><span id="sprintSlot"><span class="muted">Loading…</span></span></label>`;
+
+  const teamSel = document.getElementById("team");
+  if (teamSel) {
+    teamSel.onchange = () => {
+      run.team = teamSel.value;
+      run.sprint = null;  // sprint names are per-team; re-pick from the new list
+      saveRun();
+      // Drop the old team's rows now, so nothing stale shows while sprints load.
+      taskItems = [];
+      document.getElementById("tasks").innerHTML =
+        `<div class="muted" style="padding:16px 18px">Loading work items…</div>`;
+      loadSprints(project);
+    };
+  }
+  await loadSprints(project);
+}
+
+async function loadSprints(project) {
+  const slot = document.getElementById("sprintSlot");
+  if (!slot) return;
+  slot.innerHTML = `<span class="muted">Loading…</span>`;
+  let sprints;
+  try {
+    sprints = await api(`/api/projects/${enc(project)}/sprints${teamQuery()}`);
   } catch (e) {
-    document.getElementById("sprintPick").innerHTML =
-      `<span class="pill bad">tracker unavailable</span>`;
+    slot.innerHTML = `<span class="pill bad">tracker unavailable</span>`;
     document.getElementById("tasks").innerHTML =
       `<div class="empty"><div class="big">No issue tracker for this project</div>
         <div>Add an <span class="mono">issue_tracker</span> block to the profile, or skip ahead and render flows you already have.</div></div>`;
     toast(e.message);
+    return;
   }
+  if (!sprints.length) {
+    slot.innerHTML = `<span class="pill bad">no sprints</span>`;
+    taskItems = [];
+    document.getElementById("tasks").innerHTML =
+      `<div class="empty"><div class="big">No iterations for this team</div>
+        <div>Pick another team, or set its iterations in Azure DevOps.</div></div>`;
+    return;
+  }
+  slot.innerHTML = `<select id="sprint">${sprints.map((s) =>
+    `<option value="${esc(s.name)}" ${s.name === run.sprint || (!run.sprint && s.timeframe === "current") ? "selected" : ""}>${
+      esc(s.name)}${s.timeframe === "current" ? " · current" : ""}</option>`).join("")}</select>`;
+  const sel = document.getElementById("sprint");
+  sel.onchange = () => { run.sprint = sel.value; rememberSprintNumber(); saveRun(); loadTasks(project, sel.value); };
+  run.sprint = sel.value;
+  rememberSprintNumber();
+  saveRun();
+  if (sel.value) loadTasks(project, sel.value);
+}
+
+function teamQuery(sep = "?") {
+  return run.team == null ? "" : `${sep}team=${enc(run.team)}`;
 }
 
 function rememberSprintNumber() {
@@ -479,7 +547,7 @@ async function loadTasks(project, sprint) {
   const token = ++taskLoadToken;
   let items;
   try {
-    items = await api(`/api/projects/${enc(project)}/sprints/${enc(sprint)}/work-items`);
+    items = await api(`/api/projects/${enc(project)}/sprints/${enc(sprint)}/work-items${teamQuery()}`);
   } catch (e) {
     box.innerHTML = `<div class="empty"><div class="big">Could not list work items</div><div>${esc(e.message).slice(0, 200)}</div></div>`;
     return;
@@ -1722,6 +1790,238 @@ function waitForJob(jobId) {
       if (done.has(j.status)) { clearInterval(t); resolve(j); }
     }, 1500);
   });
+}
+
+/* =======================================================================
+   Demo from a script — paste a talk track, get the video
+   ======================================================================= */
+
+const SCRIPT_KEY = (project) => `dn.script.${project}`;
+const SCRIPT_SAMPLE = `## 1. Opening
+Hi everyone — this sprint we brought A4 and A5 into the tool.
+
+## 2. Product tile *(#6 – 97481)*
+*[Open the add object from library search and search for "Matrix".]*
+Let's start in the library search, where users find products.
+
+*[Hover over the question-mark icon.]*
+Next to the value there's a small question-mark icon.
+
+## 3. Wrap-up
+Thanks to the team. Happy to take questions.`;
+
+const slugify = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+
+function loadScriptDraft(project) {
+  try { return JSON.parse(localStorage.getItem(SCRIPT_KEY(project)) || "{}") || {}; } catch { return {}; }
+}
+function saveScriptDraft(project, draft) {
+  try { localStorage.setItem(SCRIPT_KEY(project), JSON.stringify(draft)); } catch { /* private mode */ }
+}
+
+async function renderScriptRun(project) {
+  const draft = { parallel: 4, captions: true, bookends: true, ...loadScriptDraft(project) };
+  view.innerHTML = `
+    <div class="pagehead">
+      <div><h1>Demo from a script</h1>
+        <p>${esc(project)} · paste the talk track you'd present. Each <span class="mono">##</span> section
+          becomes one part of the video, <span class="mono">*[stage directions]*</span> say what to show,
+          and every other line is narrated <strong>word for word</strong>.</p></div>
+      <div class="actions"><a class="btn" href="#/p/${enc(project)}/run/1">Pick work items instead</a></div>
+    </div>
+    <div class="grid2" style="align-items:start">
+      <div>
+        <label class="field"><span>video name · saved as flows/&lt;name&gt;.demoflow.yaml</span>
+          <input type="text" id="scName" value="${esc(draft.name || "")}" placeholder="from the script's title" style="width:100%"></label>
+        <label class="field" style="margin-top:12px"><span>script (markdown)</span>
+          <textarea id="scText" rows="28" class="mono" spellcheck="false"
+            placeholder="${esc(SCRIPT_SAMPLE)}">${esc(draft.text || "")}</textarea></label>
+        <div class="muted2" style="margin-top:6px">A section's last long number in <span class="mono">(#6 – 97481)</span>
+          is its work item. Sections with no stage directions at the start / end are spoken over the intro / outro cards.</div>
+      </div>
+      <div>
+        <div class="card" id="scPreview"><div class="muted">Paste a script to see the parts it becomes.</div></div>
+        <div class="card" style="margin-top:14px">
+          <strong style="font-size:13px">Video options</strong>
+          <div style="margin-top:14px;display:flex;flex-direction:column;gap:13px">
+            <label class="field"><span>sprint · label on the title card</span>
+              <input type="number" id="scSprint" value="${draft.sprint ?? ""}" placeholder="none" style="width:110px"></label>
+            <div><div style="font:600 11px var(--sans);color:var(--muted);margin-bottom:5px">provider</div>
+              <div class="segmented" id="scProvider">
+                <button data-p="kokoro">kokoro</button><button data-p="elevenlabs">elevenlabs</button>
+              </div></div>
+            <label class="switch"><input type="checkbox" id="scCaptions" ${draft.captions ? "checked" : ""}> captions <span class="muted2">burn in + .srt sidecar</span></label>
+            <label class="switch"><input type="checkbox" id="scBookends" ${draft.bookends ? "checked" : ""}> bookends <span class="muted2">intro + outro cards carry the opening / wrap-up</span></label>
+            <label class="field"><span>sections generated at once · each is its own browser</span>
+              <input type="number" id="scParallel" min="1" max="8" value="${draft.parallel}" style="width:80px"></label>
+          </div>
+        </div>
+        <div class="estimate" style="margin-top:14px" id="scEstimate"><div class="muted">—</div></div>
+        <div id="scJob" style="margin-top:14px"></div>
+      </div>
+    </div>
+    <div class="wizfoot">
+      <span class="hint" id="scHint">Claude walks the app once per section to find each direction · the narration is never rewritten</span>
+      <div class="row tight">
+        <button id="scFlowOnly" disabled>Generate flow only</button>
+        <button class="primary" id="scGo" disabled>Generate video</button>
+      </div>
+    </div>`;
+
+  const $ = (id) => document.getElementById(id);
+  let parsed = null;
+  let parseTimer = null;
+  let parseSeq = 0;
+
+  const activeProvider = () => draft.provider || (window.__meta && window.__meta.tts_provider) || "kokoro";
+  const paintProvider = () => $("scProvider").querySelectorAll("button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.p === activeProvider()));
+  $("scProvider").querySelectorAll("button").forEach((b) => {
+    b.onclick = () => { draft.provider = b.dataset.p; persist(); paintProvider(); };
+  });
+  paintProvider();
+
+  const persist = () => saveScriptDraft(project, draft);
+  const name = () => slugify($("scName").value) || slugify(parsed && parsed.title) || "script-demo";
+  const ready = () => {
+    const ok = !!parsed && parsed.sections.length > 0;
+    $("scGo").disabled = !ok;
+    $("scFlowOnly").disabled = !ok;
+  };
+
+  async function preview() {
+    const text = $("scText").value;
+    const seq = ++parseSeq;
+    if (!text.trim()) {
+      parsed = null; ready();
+      $("scPreview").innerHTML = `<div class="muted">Paste a script to see the parts it becomes.</div>`;
+      $("scEstimate").innerHTML = `<div class="muted">—</div>`;
+      return;
+    }
+    let res;
+    try {
+      res = await post(`/api/projects/${enc(project)}/script/parse`, { text });
+    } catch (err) {
+      if (seq !== parseSeq) return;
+      parsed = null; ready();
+      $("scPreview").innerHTML = `<div class="note bad">${esc(err.message || err)}</div>`;
+      $("scEstimate").innerHTML = `<div class="muted">—</div>`;
+      return;
+    }
+    if (seq !== parseSeq) return;  // a newer keystroke already re-parsed
+    parsed = res; ready();
+    drawScriptPreview(res);
+    drawScriptEstimate(res, Number($("scParallel").value) || 1, $("scBookends").checked);
+    if (!$("scName").value) $("scName").placeholder = slugify(res.title) || "from the script's title";
+  }
+
+  $("scText").oninput = () => {
+    draft.text = $("scText").value; persist();
+    clearTimeout(parseTimer); parseTimer = setTimeout(preview, 450);
+  };
+  $("scName").oninput = () => { draft.name = $("scName").value; persist(); };
+  $("scSprint").onchange = (e) => { draft.sprint = e.target.value ? Number(e.target.value) : null; persist(); };
+  $("scCaptions").onchange = (e) => { draft.captions = e.target.checked; persist(); };
+  $("scBookends").onchange = (e) => { draft.bookends = e.target.checked; persist(); if (parsed) drawScriptEstimate(parsed, draft.parallel, draft.bookends); };
+  $("scParallel").onchange = (e) => {
+    draft.parallel = Math.min(8, Math.max(1, Number(e.target.value) || 1));
+    e.target.value = draft.parallel; persist();
+    if (parsed) drawScriptEstimate(parsed, draft.parallel, draft.bookends);
+  };
+
+  const start = (withVideo) => (e) => busyClick(e.currentTarget, async () => {
+    const res = await act(post(`/api/projects/${enc(project)}/generate-script`, {
+      script: $("scText").value,
+      name: name(),
+      parallel: draft.parallel,
+      render: withVideo ? {
+        sprint: draft.sprint ?? null, captions: draft.captions, bookends: draft.bookends,
+        provider: activeProvider(),
+      } : null,
+    }));
+    toast(withVideo ? "Generating the video — you can leave this page." : "Generating the flow.", "ok");
+    followScriptJob(project, res.job, res.flow, withVideo);
+  }, { busyLabel: "Queuing…" });
+  $("scGo").onclick = start(true);
+  $("scFlowOnly").onclick = start(false);
+
+  if (draft.text) preview();
+  if (draft.job) followScriptJob(project, draft.job, draft.flow, draft.withVideo);
+}
+
+function drawScriptPreview(res) {
+  const clip = (s, n = 150) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s || "");
+  const card = (label, text) => text
+    ? `<div style="margin:10px 0"><div class="muted2">${label}</div><div style="font-size:12.5px">${esc(clip(text))}</div></div>` : "";
+  document.getElementById("scPreview").innerHTML = `
+    <strong style="font-size:13px">${esc(res.title)}</strong>
+    <span class="muted2"> · ${res.sections.length} part${res.sections.length === 1 ? "" : "s"}</span>
+    ${card("Intro card · opening", res.intro)}
+    <table style="margin-top:8px"><tbody>
+      ${res.sections.map((s) => `<tr>
+        <td class="num" style="width:28px">${s.number ?? "·"}</td>
+        <td class="wrap">${esc(s.title)}${s.task ? ` <span class="mono-sub">#${s.task}</span>` : ""}</td>
+        <td class="num muted2" style="width:120px">${s.directions.length} action${s.directions.length === 1 ? "" : "s"} · ${s.cues.length} line${s.cues.length === 1 ? "" : "s"}</td>
+      </tr>`).join("")}
+    </tbody></table>
+    ${card("Outro card · wrap-up", res.outro)}`;
+}
+
+function drawScriptEstimate(res, parallel, bookends) {
+  // Spoken length dominates: ~2.3 words/s, plus on-screen actions between lines.
+  const spoken = [bookends ? res.intro : "", bookends ? res.outro : "", ...res.sections.flatMap((s) => s.cues)]
+    .reduce((n, t) => n + words(t), 0);
+  const actions = res.sections.reduce((n, s) => n + s.directions.length, 0);
+  const videoSec = spoken / 2.3 + actions * 4 + res.sections.length * 2.5 + (bookends ? 2 : 0);
+  const rounds = Math.ceil(res.sections.length / Math.max(1, parallel));
+  document.getElementById("scEstimate").innerHTML = `
+    <div class="muted2">Finished video</div>
+    <div class="big">≈ ${Math.max(1, Math.round(videoSec / 60))} min</div>
+    <div class="muted2" style="margin-top:6px">${spoken.toLocaleString()} spoken words · ${actions} on-screen actions ·
+      generating ≈ ${rounds * 15} min (${res.sections.length} part${res.sections.length === 1 ? "" : "s"}, ${Math.min(parallel, res.sections.length)} at once), then recording ≈ ${Math.max(2, Math.round(videoSec / 60 * 1.6))} min</div>`;
+}
+
+function followScriptJob(project, jobId, flow, withVideo) {
+  const box = document.getElementById("scJob");
+  if (!box) return;
+  const draft = loadScriptDraft(project);
+  saveScriptDraft(project, { ...draft, job: jobId, flow, withVideo });
+  box.innerHTML = `<div class="card">
+      <div class="row" style="justify-content:space-between">
+        <strong style="font-size:13px">${withVideo ? "Script → video" : "Script → flow"}</strong>
+        <span data-pill>${statusPill("queued")}</span></div>
+      <div class="log" data-log style="max-height:180px;margin-top:10px"></div>
+      <div data-done class="row tight" style="margin-top:10px"></div></div>`;
+  const pill = box.querySelector("[data-pill]");
+  const log = box.querySelector("[data-log]");
+  const done = box.querySelector("[data-done]");
+  const finished = new Set(["succeeded", "failed", "cancelled"]);
+  const tick = async () => {
+    if (!document.body.contains(box)) return clearInterval(timer);
+    let j;
+    try { j = await api(`/api/jobs/${jobId}`); } catch { return; }
+    pill.innerHTML = statusPill(j.status);
+    await tailLog(j, log);
+    if (!finished.has(j.status)) return;
+    clearInterval(timer);
+    const d = loadScriptDraft(project);
+    delete d.job; saveScriptDraft(project, d);
+    const r = j.result || {};
+    if (j.status === "succeeded") {
+      done.innerHTML = `${r.render_id ? `<a class="btn sm primary" href="#/r/${enc(r.render_id)}">Open video</a>` : ""}
+        <a class="btn sm" href="#/p/${enc(project)}/flow/${enc(r.flow || flow)}">Open flow in editor</a>
+        <span class="muted2">${r.beats ?? "?"} parts · ${r.steps ?? "?"} steps${r.duration_sec ? ` · ${clock(r.duration_sec)}` : ""}</span>`;
+    } else {
+      done.innerHTML = `<span class="note bad">${esc(j.error || j.status)}</span>
+        <button class="sm" data-retry>Retry</button>`;
+      done.querySelector("[data-retry]").onclick = (e) => busyClick(e.currentTarget, async () => {
+        const again = await act(post(`/api/jobs/${jobId}/retry`, {}));
+        followScriptJob(project, again.id || again.job || jobId, flow, withVideo);
+      }, { busyLabel: "…" });
+    }
+  };
+  const timer = setInterval(tick, 2000);
+  tick();
 }
 
 /* =======================================================================

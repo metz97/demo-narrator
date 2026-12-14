@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import TYPE_CHECKING, Annotated, Optional
 
 import typer
 from dotenv import load_dotenv
@@ -15,6 +15,9 @@ from . import __version__
 from .config import AppConfig, Secrets, load_config, load_secrets
 from .errors import DemoNarratorError
 from .logging_setup import console, setup_logging
+
+if TYPE_CHECKING:
+    from .demo.models import FlowSpec
 
 app = typer.Typer(
     name="demo-narrator",
@@ -210,9 +213,28 @@ def demo_generate(
         str, typer.Option("--project", help="Project profile name (profiles/<name>.yaml) or path.")
     ],
     task: Annotated[
-        list[int],
+        Optional[list[int]],
         typer.Option("--task", help="Work item id to demo. Repeat --task for one multi-feature video."),
-    ],
+    ] = None,
+    script: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--script",
+            help="Presenter script (markdown): one beat per '## ' section, with stage "
+            "directions in italic brackets between narration that is spoken verbatim. "
+            "Replaces --task.",
+        ),
+    ] = None,
+    section: Annotated[
+        Optional[list[int]],
+        typer.Option("--section", help="With --script: (re)generate only this section number; repeatable."),
+    ] = None,
+    parallel: Annotated[
+        int, typer.Option("--parallel", help="With --script: sections generated at once (each its own browser).")
+    ] = 4,
+    resume: Annotated[
+        bool, typer.Option("--resume", help="With --script: skip sections whose flow is already saved.")
+    ] = False,
     sprint: Annotated[
         Optional[int], typer.Option("--sprint", help="Sprint number (labels the flow + intro/outro).")
     ] = None,
@@ -228,8 +250,10 @@ def demo_generate(
         typer.Option("--hint", help="Guidance file (single task). Else profiles/<project>/hints/task-<id>.md."),
     ] = None,
     max_steps: Annotated[
-        int, typer.Option("--max-steps", help="Cap on generated flow steps (per task).")
-    ] = 14,
+        Optional[int],
+        typer.Option("--max-steps", help="Cap on generated flow steps per task/section "
+                     "(default 14; with --script, sized to each section)."),
+    ] = None,
     polish: Annotated[
         bool,
         typer.Option("--polish/--no-polish", help="Refine narration + dedupe steps with Claude."),
@@ -240,8 +264,12 @@ def demo_generate(
     """Generate a demo flow by having Claude walk the app (supervised).
 
     Pass --task multiple times to author one flow with a beat per task (a whole
-    sprint demo in a single video).
+    sprint demo in a single video). Or pass --script to author the whole demo
+    from a presenter's talk track, keeping its narration word for word.
     """
+    if bool(task) == bool(script):
+        console.print("[bold red]Error:[/bold red] pass either --task (one or more) or --script.")
+        raise typer.Exit(code=2)
     try:
         cfg, secrets = _bootstrap(config, verbose)
         from .demo.build import _resolve_storage_state, build_demo
@@ -255,12 +283,37 @@ def demo_generate(
         storage = _resolve_storage_state(prof)
         backend = create_decision_backend(cfg.claude, secrets)
 
+        if script is not None:
+            from .demo.script import generate_script_flow, load_script
+
+            parsed = load_script(script)
+            name = f"sprint-{sprint}-{script.stem}" if sprint else script.stem
+            console.print(
+                f"Generating [bold]{parsed.title}[/bold] from {script.name}: "
+                f"{len(parsed.sections)} section(s), narration kept verbatim ..."
+            )
+            flow, target = generate_script_flow(
+                prof, parsed, backend, storage_state=storage, name=name,
+                flows_dir=(out or profiles_dir / prof.name / "flows"), profiles_dir=profiles_dir,
+                only=set(section) if section else None, max_steps=max_steps, parallel=parallel,
+                resume=resume,
+                on_progress=lambda phase, detail: console.print(f"  [dim]{escape(detail)}[/dim]"),
+            )
+            _report_flow(prof.name, flow, target)
+            if run:
+                console.print("\nRecording the generated flow ...")
+                art = build_demo(prof, flow, cfg, secrets, sprint=sprint)
+                console.print("[bold green]Done![/bold green]")
+                console.print(f"  video:     {art.video}")
+                console.print(f"  run dir:   {art.run_dir}")
+            return
+
         flows = []
-        for tid in task:
+        for tid in task or []:
             console.print(f"Fetching task [bold]{tid}[/bold] from Azure DevOps ...")
             task_text = fetch_task(prof, tid)
             guidance = resolve_hint(
-                prof.name, tid, hint if len(task) == 1 else None, profiles_dir
+                prof.name, tid, hint if len(task or []) == 1 else None, profiles_dir
             )
             console.print(
                 f"Generating flow for {tid} — Claude walks the app"
@@ -269,7 +322,7 @@ def demo_generate(
             )
             f = generate_flow(
                 prof, tid, task_text, backend,
-                storage_state=storage, max_steps=max_steps, hint=guidance,
+                storage_state=storage, max_steps=max_steps or 14, hint=guidance,
             )
             if polish:
                 f = refine_flow(f, task_text, backend, polish=True)
@@ -285,9 +338,7 @@ def demo_generate(
 
         target = out or profiles_dir / prof.name / "flows" / default_name
         save_flow(flow, target)
-        console.print(f"[bold green]Flow written:[/bold green] {target}")
-        console.print(f"  {len(flow.beats)} beat(s), {len(flow.flat_steps())} steps. Review, then run:")
-        console.print(f"  demo-narrator demo --project {prof.name} --flow {target.as_posix()}")
+        _report_flow(prof.name, flow, target)
 
         if run:
             console.print("\nRecording the generated flow ...")
@@ -297,6 +348,12 @@ def demo_generate(
             console.print(f"  run dir:   {art.run_dir}")
     except DemoNarratorError as exc:
         _fail(exc, verbose)
+
+
+def _report_flow(project: str, flow: FlowSpec, target: Path) -> None:
+    console.print(f"[bold green]Flow written:[/bold green] {target}")
+    console.print(f"  {len(flow.beats)} beat(s), {len(flow.flat_steps())} steps. Review, then run:")
+    console.print(f"  demo-narrator demo --project {project} --flow {target.as_posix()}")
 
 
 @app.command("demo-auth")
@@ -330,7 +387,15 @@ def demo_auth(
                 f"Capturing session for [bold]{prof.name}[/bold] — a browser window will "
                 "open; sign in there yourself (MFA is fine). It closes once you're in."
             )
-            out = capture_session_interactive(prof, out_state=Path(target))
+            if prof.embedded_apps:
+                names = ", ".join(a.name for a in prof.embedded_apps)
+                console.print(
+                    f"Then sign in to [bold]{names}[/bold] inside that same window "
+                    "(its Sign in button + the pop-up). Logins in your normal browser don't count."
+                )
+            out = capture_session_interactive(
+                prof, out_state=Path(target), timeout_sec=600 if prof.embedded_apps else 300
+            )
         else:
             console.print(
                 f"Capturing session for [bold]{prof.name}[/bold] via the login recipe ..."

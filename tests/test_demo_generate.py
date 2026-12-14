@@ -9,6 +9,7 @@ from demo_narrator.demo.generate import (
     _suggest_locator,
     _title_from_task,
     dedupe_steps,
+    ensure_opening_goto,
 )
 from demo_narrator.demo.profile import ProjectProfile
 
@@ -62,6 +63,19 @@ def test_dedupe_drops_consecutive_identical_steps() -> None:
     assert [s.action for s in out] == ["fill", "click", "fill"]
 
 
+def test_ensure_opening_goto_prepends_navigation_when_flow_starts_with_a_click() -> None:
+    click = Step(action="click", locator=Locator(role="link", name="Sample Project"))
+    out = ensure_opening_goto([click])
+    # without the opening navigation the recording would start on a blank page
+    assert [s.action for s in out] == ["goto", "click"]
+    assert out[0].path == "/"
+
+
+def test_ensure_opening_goto_leaves_a_flow_that_already_navigates_untouched() -> None:
+    steps = [Step(action="goto", path="/search"), Step(action="click", locator=Locator(css="button"))]
+    assert ensure_opening_goto(steps) == steps
+
+
 def test_suggest_locator_prefers_testid_then_role_name_then_text() -> None:
     assert _suggest_locator({"testid": "item", "role": "button", "name": "X"}) == {"testid": "item"}
     assert _suggest_locator({"role": "link", "name": "tes2", "testid": None}) == {
@@ -70,6 +84,14 @@ def test_suggest_locator_prefers_testid_then_role_name_then_text() -> None:
     # a role that doesn't take an accessible name falls back to text
     assert _suggest_locator({"role": "cell", "name": "42", "testid": None}) == {"text": "42"}
     assert _suggest_locator({"role": "generic", "name": "", "tag": "div"}) == {"css": "div"}
+    # inputs: aria-label is the accessible name, else the placeholder — never text
+    box = {"role": "textbox", "name": "Search for products...", "testid": None}
+    assert _suggest_locator({**box, "placeholder": "Search for products..."}) == {
+        "placeholder": "Search for products...",
+    }
+    assert _suggest_locator({**box, "ariaLabel": "Search", "placeholder": "x"}) == {
+        "role": "textbox", "name": "Search",
+    }
 
 
 def test_prepare_step_coerces_role_plus_text_to_name() -> None:
@@ -106,3 +128,39 @@ def test_title_from_task_extracts_heading() -> None:
     )
     assert _title_from_task(text, 90396) == "LCA - Project - Copy and paste an object"
     assert _title_from_task("no headings here", 5) == "Task 5"
+
+
+def test_focus_lists_the_row_the_guidance_names_past_the_budget() -> None:
+    from demo_narrator.demo.generate import focus_patterns
+
+    # 60 sections x (Actions, Add): the "Add" run collapses and the budget cuts off
+    els = []
+    for n in range(1, 61):
+        ctx = f"{n // 10}.{n % 10} Section {n} Actions Add"
+        els += [
+            {"role": "button", "name": "Actions", "context": ctx, "enabled": True},
+            {"role": "button", "name": "Add", "context": ctx, "enabled": True},
+        ]
+    target = "5.5 Section 55"
+    assert target not in _format_elements(els)
+    focus = focus_patterns('[DO] go to section 5.5 and click **Add**\n[CUE 1] "Look at 1.1"')
+    listing = _format_elements(els, focus=focus)
+    add_line = next(ln for ln in listing.splitlines() if f'"Add" @ "{target}' in ln)
+    assert '"nth":54' in add_line  # 55th Add button
+    # cue text names nothing on screen; "1.1" there must not become focus
+    assert all("1\.1" not in p.pattern for p in focus)
+
+
+def test_focus_ignores_generic_terms_that_match_every_row() -> None:
+    from demo_narrator.demo.generate import focus_patterns
+
+    els = []
+    for n in range(1, 61):
+        ctx = f"row {n} Actions Add"
+        els += [{"role": "button", "name": "Add", "context": ctx, "enabled": True},
+                {"role": "button", "name": "Edit", "context": ctx, "enabled": True}]
+    els[-1]["context"] = els[-2]["context"] = "composite demo desc 17 kg"
+    # **Add** names 60 buttons: it must not eat the budget meant for "composite demo"
+    listing = _format_elements(els, focus=focus_patterns('click **Add** on "composite demo"'))
+    assert '"Edit" @ "composite demo' in listing
+    assert listing.count('"Add" @') <= 6

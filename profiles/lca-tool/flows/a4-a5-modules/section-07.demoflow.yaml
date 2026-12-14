@@ -1,0 +1,65 @@
+# Generated flow for Composite assembly — Build step. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/a4-a5-modules/section-07.demoflow.yaml
+
+name: a4-a5-modules-section-07
+title: Composite assembly — Build step
+project: lca-tool
+locale: en
+beats:
+- task: 96612
+  title: Composite assembly — Build step
+  card_say: ''
+  steps:
+  - action: goto
+    path: https://lca-dev.cirrus.thenbs.cloud/en/gb/projects/overview/74685094-d374-4690-8c38-105f218b6167/assessment/59242237-9305-422f-9374-2828d29d47f5
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Expand all rows
+    settle_ms: 1000
+  - action: click
+    locator:
+      css: button
+      nth: 126
+  - action: click
+    locator:
+      role: menuitem
+      name: Edit details
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Build composite assembly
+    settle_ms: 1000
+  - action: dwell
+    say: 'Composite assemblies are a bit more complex, because each stage has two
+      units: per cubic metre and per kilogram.'
+    min_duration_sec: 2.0
+    settle_ms: 600
+  - action: dwell
+    say: At the top there are now two Total carbon fields, one per m³ and one per
+      kg, each with its own info icon. Each total covers the stages currently enabled,
+      and the two units are calculated separately.
+    min_duration_sec: 2.0
+    settle_ms: 600
+  - action: click
+    locator:
+      role: button
+      name: Show module details
+      nth: 0
+    say: Before, the calculation was one long inline formula that was quite hard to
+      read. That's been replaced with the same combined calculation component used
+      elsewhere. There's one row per stage per unit.
+    settle_ms: 800
+  - action: press
+    keys: Escape
+    settle_ms: 800
+  - action: dwell
+    say: The column picker is the same reusable component as before, with one difference
+      for composites. Turning a stage on shows both of its unit columns together.
+      The headers are grouped by stage.
+  - action: dwell
+    say: As with layered assemblies, the Add composite item picker shares the same
+      column setting.
+version: 1

@@ -100,3 +100,17 @@ def test_workspace_resolve() -> None:
     assert cfg.resolve("D:/abs/x.json") == Path("D:/abs/x.json")
     # default keeps CWD-relative behaviour
     assert AppConfig().resolve("output") == Path("output")
+
+
+def test_usage_limit_is_recognised_and_sticks_for_every_later_call() -> None:
+    from demo_narrator.config import ClaudeAgentSDKConfig
+    from demo_narrator.demo.decision import AgentSDKDecision, is_usage_limit
+    from demo_narrator.errors import ScriptGenerationError
+
+    hit = ScriptGenerationError("Claude error: You've hit your session limit · resets 11:40pm (Asia/Jakarta)")
+    assert is_usage_limit(hit)
+    assert not is_usage_limit(ScriptGenerationError("Claude error: error_max_turns"))
+    backend = AgentSDKDecision(ClaudeAgentSDKConfig())
+    backend._limit_hit = hit  # what ask() records on the first such failure
+    with pytest.raises(ScriptGenerationError, match="session limit"):
+        backend.ask("anything", {})

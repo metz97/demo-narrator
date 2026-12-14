@@ -148,6 +148,64 @@ with an **outro card**. **TikTok-style karaoke captions** (a rolling 3-word wind
 with the spoken word highlighted) are burned in throughout — cards included.
 Toggle with `--no-captions` / `--no-bookends`.
 
+### From a presenter script — your words, verbatim
+
+Already have the talk track for a sprint review? Pass it as a **script** and the
+whole demo is authored from it: one beat per `## ` section, the on-screen actions
+taken from its stage directions, and **every narration paragraph spoken word for
+word** (never polished or shortened).
+
+```markdown
+## 1. Opening
+Hi everyone — this sprint we brought A4 and A5 into the tool.
+
+## 2. Product tile *(#6 – 97481)*
+*[Open the add object from library search and search for "Matrix".]*
+Let's start in the library search, where users find products.
+*[Hover over the question-mark icon.]*
+Next to the value there's a small question-mark icon.
+
+## 3. Wrap-up
+Thanks to the team. Happy to take questions.
+```
+
+- `## N. Title *(#item – 97481)*`: a beat; the last long number in the trailing
+  parenthetical is its work item (tracker text and `hints/task-<id>.md` are used
+  as extra context when available; the script alone is enough).
+- `*[...]*`: a stage direction. Claude follows them in order and pins each
+  narration paragraph (a *cue*) to the step it belongs after; any cue it can't
+  place is still spoken, at the end of its beat.
+- Sections with no stage directions at the start/end are the **opening and
+  wrap-up**, spoken over the intro and outro cards. Section cards stay silent: the
+  script introduces each part itself.
+- Each beat is recorded on its own from the home page, so Claude re-creates any
+  state a section's first direction assumes from the one before it.
+- The script authorises the mutations it asks for (Save, Copy, Paste); Delete and
+  Remove are never clicked.
+
+```bash
+demo-narrator demo-generate --project lca-tool --script profiles/lca-tool/scripts/a4-a5-modules.md
+# re-do just one section (the others are reused from flows/<name>/):
+demo-narrator demo-generate --project lca-tool --script profiles/lca-tool/scripts/a4-a5-modules.md --section 5
+demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/a4-a5-modules.demoflow.yaml
+```
+
+Sections are generated **in parallel** (`--parallel`, default 4; each section is its
+own browser), so a whole sprint script takes about as long as its slowest section.
+Every section is saved as it finishes, and a failed one doesn't stop the rest.
+Each generation turn is a model call, so a large script uses a lot of your Claude
+usage. If the limit is hit, the finished sections are kept: rerun the missing ones
+with `--section`.
+
+**In the web UI:** on a project card click **From a script** (or *Paste a script
+instead* on the run wizard's first step). Paste the script, check the live preview
+(parts, tasks, opening/wrap-up and an estimated runtime), set the video options, and
+click **Generate video**. One job generates every section and records the video into
+the Library. **Generate flow only** stops after the flow, so you can review it in the
+flow editor first. The API behind it is `POST /api/projects/<p>/generate-script`
+(`{"script", "name", "parallel", "render": {...} | null}`), with
+`POST .../script/parse` for the preview.
+
 ### Hints — teach the generator
 
 Complex features are hard to generate blind. Drop guidance (prose or step-by-step)

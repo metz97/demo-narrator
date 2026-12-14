@@ -1,0 +1,78 @@
+# Generated flow for PROJECTS - Browse - Categories. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/task-76469-generated.demoflow.yaml
+
+name: task-76469-generated
+title: PROJECTS - Browse - Categories
+project: lca-tool
+locale: en
+beats:
+- task: 76469
+  title: PROJECTS - Browse - Categories
+  steps:
+  - action: goto
+    path: /browse/classifications
+    say: The Browse Categories page organizes classifications into a hierarchical
+      tile view.
+    settle_ms: 1200
+  - action: highlight
+    locator:
+      role: link
+      name: Structure (415)
+    say: Each root category appears as a tile with a count that includes all nested
+      sub-categories.
+    settle_ms: 600
+  - action: hover
+    locator:
+      role: link
+      name: Ventilation, air conditioning and space heating (407)
+    say: Long category names truncate with an ellipsis, revealing the full name on
+      hover.
+    settle_ms: 700
+  - action: highlight
+    locator:
+      role: link
+      name: Coarse lightweight aggregates for concrete and mortar
+    say: Below the tiles, classifications group under their top-level parent, with
+      children indented at any depth.
+    settle_ms: 600
+  - action: click
+    locator:
+      role: link
+      name: Coarse lightweight aggregates for concrete and mortar
+    say: Clicking a classification name opens object search results filtered to exactly
+      that category.
+    settle_ms: 1200
+  - action: highlight
+    locator:
+      testid: pagination-status-display
+      nth: 0
+    say: The results count matches the selected category precisely, not a sibling
+      or parent.
+    settle_ms: 700
+  - action: fill
+    locator:
+      testid: search-input-desktop
+    value: carpet
+    say: The search autocomplete now includes a Categories section drawn from the
+      same hierarchical index.
+    settle_ms: 1000
+  - action: highlight
+    locator:
+      role: link
+      name: Flocked carpets
+    say: Categories results rank by relevance, with the matching substring highlighted
+      within each name.
+  - action: click
+    locator:
+      role: link
+      name: Flocked carpets
+    say: Clicking a category result navigates directly to its filtered results page.
+    settle_ms: 1000
+  - action: highlight
+    locator:
+      role: button
+      name: Flocked carpets
+    say: The active filter confirms the exact category clicked, with results and filter
+      panel aligned.
+    settle_ms: 600
+version: 1

@@ -56,6 +56,13 @@ class Sprint:
 
 
 @dataclass(frozen=True)
+class Team:
+    id: str
+    name: str
+    description: str
+
+
+@dataclass(frozen=True)
 class WorkItemSummary:
     id: int
     title: str
@@ -87,6 +94,7 @@ class AzureDevOpsTracker:
         self._pat = pat or None
         self._bearer: str | None = None
         self._team_scope_cache: str | None | _Unset = _UNSET
+        self._backlog_types_cache: str | None | _Unset = _UNSET
         self._http = http or httpx.Client(timeout=30.0)
 
     # -- auth ---------------------------------------------------------------
@@ -135,6 +143,24 @@ class AzureDevOpsTracker:
         return with_backoff(attempt, description=f"Azure DevOps {method} {url.split('?')[0]}")
 
     # -- API ------------------------------------------------------------------
+
+    def list_teams(self) -> list[Team]:
+        """Teams in the project — what the team picker offers. Each team has its
+        own iterations and area paths, so picking one re-scopes the sprint list."""
+        url = f"{self._org}/_apis/projects/{quote(self._project)}/teams?api-version={_API_VERSION}"
+        data = self._request("GET", url)
+        teams = [
+            Team(
+                id=str(item.get("id", "")),
+                name=str(item.get("name", "")),
+                description=str(item.get("description") or ""),
+            )
+            for item in data.get("value", [])
+            if item.get("name")
+        ]
+        teams.sort(key=lambda t: t.name.lower())
+        logger.info("Azure DevOps: %d teams in %s", len(teams), self._project)
+        return teams
 
     def list_sprints(self) -> list[Sprint]:
         """Iterations configured for the team (or the project's default team)."""
@@ -186,10 +212,42 @@ class AzureDevOpsTracker:
         logger.info("Azure DevOps: scoping work items to team %r via %s", self._team, field)
         return f"({' OR '.join(terms)})"
 
+    def _backlog_types(self) -> str | None:
+        """WIQL clause limiting results to the team's backlog-level types.
+
+        A sprint's iteration also holds Tasks, Test Cases, Test Suites and Test
+        Plans, which Azure DevOps' own sprint backlog nests under their parents
+        or hides — listing them all makes a sprint look several times larger
+        than it is. ``backlogconfiguration`` is ADO's answer for which types
+        belong at requirement level (it varies by process template: Product
+        Backlog Item, User Story, Requirement…), and it already accounts for
+        whether the team tracks bugs as requirements or as tasks."""
+        segments = [self._org, quote(self._project)]
+        if self._team:
+            segments.append(quote(self._team))
+        url = "/".join(segments) + f"/_apis/work/backlogconfiguration?api-version={_API_VERSION}"
+        try:
+            data = self._request("GET", url)
+        except ContextError as exc:
+            # Better to over-report than to fail the sprint listing outright.
+            logger.warning("Azure DevOps: no backlog configuration for %s (%s)", self._project, exc)
+            return None
+        names = [
+            str(w.get("name") or "").strip()
+            for w in (data.get("requirementBacklog") or {}).get("workItemTypes", [])
+        ]
+        names = [n for n in names if n]
+        if not names:
+            return None
+        logger.info("Azure DevOps: backlog-level types for %s: %s", self._team or "(default team)", names)
+        joined = ", ".join(f"'{_wiql_escape(n)}'" for n in names)
+        return f"[System.WorkItemType] IN ({joined})"
+
     def list_work_items(self, sprint: Sprint | str) -> list[WorkItemSummary]:
-        """Work items in a sprint, scoped to the configured team's area paths.
-        A bare string like "Sprint 174" is resolved to the matching iteration
-        first — WIQL only allows =/UNDER on tree fields."""
+        """The sprint's backlog-level work items for the configured team — the
+        same set Azure DevOps' own sprint backlog shows. A bare string like
+        "Sprint 174" is resolved to the matching iteration first: WIQL only
+        allows =/UNDER on tree fields."""
         if isinstance(sprint, str):
             sprint = self._find_sprint(sprint)
         cond = f"[System.IterationPath] UNDER '{_wiql_escape(sprint.path)}'"
@@ -197,6 +255,10 @@ class AzureDevOpsTracker:
             self._team_scope_cache = self._team_scope()
         if self._team_scope_cache:
             cond += f" AND {self._team_scope_cache}"
+        if isinstance(self._backlog_types_cache, _Unset):
+            self._backlog_types_cache = self._backlog_types()
+        if self._backlog_types_cache:
+            cond += f" AND {self._backlog_types_cache}"
         wiql = (
             "SELECT [System.Id] FROM WorkItems "
             f"WHERE [System.TeamProject] = '{_wiql_escape(self._project)}' AND {cond} "
@@ -278,11 +340,15 @@ def _aad_access_token(tenant: str | None = None) -> str:
     return token
 
 
-def tracker_from_profile(profile: Any, *, pat: str | None = None) -> AzureDevOpsTracker:
+def tracker_from_profile(
+    profile: Any, *, pat: str | None = None, team: str | None = None
+) -> AzureDevOpsTracker:
     """Build a tracker from a ProjectProfile's issue_tracker block.
 
     ``pat`` overrides; otherwise the env var named by ``pat_env`` (default
     AZURE_DEVOPS_EXT_PAT) is consulted, then the az-CLI AAD fallback applies.
+    ``team`` overrides the profile's team for this tracker only — the UI's team
+    picker uses it to browse another team's sprints without editing the profile.
     """
     it = getattr(profile, "issue_tracker", None)
     if it is None:
@@ -292,7 +358,8 @@ def tracker_from_profile(profile: Any, *, pat: str | None = None) -> AzureDevOps
         raise ContextError(f"Unsupported issue tracker provider {provider!r} (MVP: azure_devops).")
     org = getattr(it, "organization", "") or ""
     project = getattr(it, "project", "") or ""
-    team = getattr(it, "team", "") or ""
+    if team is None:
+        team = getattr(it, "team", "") or ""
     if not org or not project:
         raise ContextError(
             "issue_tracker.organization and issue_tracker.project must be set in the profile."

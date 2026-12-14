@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 
 from rich.console import Console
@@ -19,6 +20,16 @@ def setup_logging(verbose: bool, log_file: Path | None = None) -> None:
     Console gets INFO (DEBUG with --verbose) via rich; the run.log file always
     captures DEBUG so failed runs can be diagnosed after the fact.
     """
+    # A console in a legacy code page (Windows cp1252, or output redirected to a
+    # file) can't encode every character a page or script carries ("CO₂", "m³"):
+    # replace those instead of raising inside every log call that prints one.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="replace")
+            except (ValueError, OSError):  # detached/closed stream: leave it be
+                pass
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
     for handler in list(root.handlers):

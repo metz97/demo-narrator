@@ -1,0 +1,78 @@
+# Generated flow for Layered assembly — Build step, totals & column picker. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/a4-a5-modules/section-05.demoflow.yaml
+
+name: a4-a5-modules-section-05
+title: Layered assembly — Build step, totals & column picker
+project: lca-tool
+locale: en
+beats:
+- task: 96610
+  title: Layered assembly — Build step, totals & column picker
+  card_say: ''
+  steps:
+  - action: goto
+    path: https://lca-dev.cirrus.thenbs.cloud/en/gb/projects/overview/74685094-d374-4690-8c38-105f218b6167/assessment/59242237-9305-422f-9374-2828d29d47f5
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Expand all rows
+    settle_ms: 1000
+  - action: click
+    locator:
+      css: button
+      nth: 124
+    settle_ms: 800
+  - action: click
+    locator:
+      role: menuitem
+      name: Edit details
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Build layered assembly
+    settle_ms: 1000
+  - action: dwell
+    say: Now layered assemblies, which are built up from a stack of layers.
+    min_duration_sec: 2.0
+    settle_ms: 600
+  - action: highlight
+    locator:
+      role: button
+      name: Show module details
+    say: At the top there's a new summary card showing Total thickness and the A1-A5
+      total side by side. The A1-A5 total adds up A1-A3, A4 and A5 across every layer.
+      It uses the same question-mark icon and declared-modules breakdown we've seen
+      throughout.
+    settle_ms: 600
+  - action: click
+    locator:
+      role: button
+      name: Show column settings
+    say: This next part I'm particularly happy with. Showing A1-A3, A4, A5 and totals
+      as columns all at once gets wide very quickly. So there's now a gear icon at
+      the end of the table header.
+    settle_ms: 800
+  - action: dwell
+    say: Clicking it opens "Select columns to display", with a toggle for each stage.
+      By default only A1-A3 is on, so the table looks just like it did before.
+    min_duration_sec: 2.0
+  - action: scroll_to
+    locator:
+      role: button
+      name: Reset
+    settle_ms: 700
+  - action: dwell
+    say: When I turn on A4 and A5, the columns appear straight away. There's no save
+      button and no need to close the panel.
+  - action: dwell
+    say: Now if I go to Add layered item, the search table remembers the same column
+      choice. The setting is shared between the tables, so you only set it once. The
+      A4 and A5 columns sit right after A1-A3 and before the Add button.
+  - action: dwell
+    say: And Reset takes you back to the default, A1-A3 only.
+  - action: dwell
+    say: We built this column picker as a reusable component. You'll see it again
+      in composite assemblies, and later in the carbon assessment table.
+version: 1

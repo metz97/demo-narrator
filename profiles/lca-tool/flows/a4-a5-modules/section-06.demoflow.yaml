@@ -1,0 +1,62 @@
+# Generated flow for Layered assembly — Details step, overrides. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/a4-a5-modules/section-06.demoflow.yaml
+
+name: a4-a5-modules-section-06
+title: Layered assembly — Details step, overrides
+project: lca-tool
+locale: en
+beats:
+- task: 96611
+  title: Layered assembly — Details step, overrides
+  card_say: ''
+  steps:
+  - action: goto
+    path: https://lca-dev.cirrus.thenbs.cloud/en/gb/projects/overview/74685094-d374-4690-8c38-105f218b6167/assessment/59242237-9305-422f-9374-2828d29d47f5
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Expand all rows
+    settle_ms: 1000
+  - action: click
+    locator:
+      css: button
+      nth: 124
+    settle_ms: 800
+  - action: click
+    locator:
+      role: menuitem
+      name: Edit details
+  - action: click
+    locator:
+      role: button
+      name: Build layered assembly
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: button
+      name: Next
+    settle_ms: 1000
+  - action: dwell
+    say: On the details step we've added A4 and A5 fields under A1-A3. Unit stays
+      a single shared field, the same as in a simple assembly.
+    min_duration_sec: 2.0
+    settle_ms: 600
+  - action: dwell
+    say: The main thing here is override. Each of the three fields has its own Override
+      checkbox.
+    min_duration_sec: 2.0
+  - action: scroll_to
+    locator:
+      role: button
+      name: View details
+    settle_ms: 800
+  - action: dwell
+    say: When Override is unchecked, the field is read-only and filled in automatically
+      from the totals we just calculated in the build step. When I tick Override on
+      A4 only, just A4 becomes editable. A1-A3 and A5 keep their calculated values.
+      Each stage is independent, so you can override one without affecting the others.
+  - action: dwell
+    say: The calculation uses the same collapsed A1-A5 total with View details and
+      Hide details as the simple assembly. This works in both Add and Edit.
+version: 1

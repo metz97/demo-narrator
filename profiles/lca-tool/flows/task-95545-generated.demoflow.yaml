@@ -1,0 +1,45 @@
+# Generated flow for Associated specifications panel collapsed by default. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/task-95545-generated.demoflow.yaml
+
+name: task-95545-generated
+title: Associated specifications panel collapsed by default
+project: lca-tool
+locale: en
+beats:
+- task: 95545
+  title: Associated specifications panel collapsed by default
+  steps:
+  - action: goto
+    path: /
+    settle_ms: 1200
+  - action: wait_for
+    locator:
+      testid: loading-spinner
+      nth: 0
+    state: hidden
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: link
+      name: khalidproject
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: link
+      name: Carbon assessment
+    say: Opening the carbon assessment reveals the Associated specifications panel
+      alongside the main assessment.
+    settle_ms: 1200
+  - action: goto
+    path: https://lca-dev.cirrus.thenbs.cloud/en/gb/projects/overview/74685094-d374-4690-8c38-105f218b6167/assessment/59242237-9305-422f-9374-2828d29d47f5
+    say: On reload, the Associated specifications panel now loads collapsed by default,
+      keeping focus on the assessment.
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Toggle associated specifications
+    say: Clicking the chevron expands the collapsed panel, revealing the associated
+      specifications again.
+    settle_ms: 800
+version: 1

@@ -1,0 +1,117 @@
+# Generated flow for Issues detail modal. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/task-95400-generated.demoflow.yaml
+
+name: task-95400-generated
+title: Issues detail modal
+project: lca-tool
+locale: en
+beats:
+- task: 95400
+  title: Issues detail modal
+  steps:
+  - action: goto
+    path: /
+    settle_ms: 1200
+  - action: wait_for
+    locator:
+      testid: loading-spinner
+      nth: 0
+    state: hidden
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: link
+      name: khalidproject
+    say: Opening khalidproject to view its Carbon assessment.
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: link
+      name: Carbon assessment
+    say: The Carbon assessment opens for this project.
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: button
+      name: Connect NBS Chorus
+    say: Connecting NBS Chorus links the project to its specifications.
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Toggle associated specifications
+    say: Expanding associated specifications reveals the objects connected to Chorus.
+    settle_ms: 1000
+  - action: click
+    locator:
+      testid: show-specification-in-panel
+      nth: 0
+    say: Door1's specification opens in the Chorus panel.
+    settle_ms: 1200
+  - action: click
+    locator:
+      testid: refresh-specification
+    say: Refreshing syncs door1's specification and its issues from Chorus.
+    settle_ms: 1200
+  - action: click
+    locator:
+      testid: show-specification-in-panel
+      nth: 0
+    say: Window's specification also opens in the Chorus panel.
+    settle_ms: 1200
+  - action: click
+    locator:
+      testid: refresh-specification
+    say: Refreshing syncs window's specification and its issues too.
+    settle_ms: 1200
+  - action: click
+    locator:
+      testid: associated-specification-issues
+      nth: 0
+    say: Clicking the issues badge opens the details modal.
+    settle_ms: 1000
+  - action: highlight
+    locator:
+      role: heading
+      name: Issues - door1 (2 objects)
+    say: The modal title shows the specification name and object count, with the background
+      dimmed and a close icon top right.
+    settle_ms: 800
+  - action: highlight
+    locator:
+      testid: issue-row-error
+    say: The Errors section lists each object's bold name, clause, suffix chip, and
+      a red Association error label.
+    settle_ms: 600
+  - action: highlight
+    locator:
+      testid: issue-row-warning
+    say: The Warnings section shares the same layout, but shows an amber label for
+      parameters that have drifted from the clause.
+    settle_ms: 700
+  - action: click
+    locator:
+      testid: toggle-errors
+    say: Collapsing a section hides its rows, useful for focusing on just one issue
+      type.
+    settle_ms: 700
+  - action: highlight
+    locator:
+      role: button
+      name: View Canvas straight bench in the Chorus panel
+    say: Each row offers an eye icon to jump to that clause in Chorus.
+    settle_ms: 800
+  - action: highlight
+    locator:
+      css: button
+      nth: 151
+    say: A three-dot menu removes that individual association without leaving the
+      modal.
+    settle_ms: 600
+  - action: click
+    locator:
+      css: button
+      nth: 148
+    say: Closing the modal returns to the fully synced specification view.
+    settle_ms: 700
+version: 1

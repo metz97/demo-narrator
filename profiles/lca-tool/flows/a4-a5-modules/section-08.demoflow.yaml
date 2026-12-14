@@ -1,0 +1,77 @@
+# Generated flow for Composite assembly — Details step, overrides. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/a4-a5-modules/section-08.demoflow.yaml
+
+name: a4-a5-modules-section-08
+title: Composite assembly — Details step, overrides
+project: lca-tool
+locale: en
+beats:
+- task: 96613
+  title: Composite assembly — Details step, overrides
+  card_say: ''
+  steps:
+  - action: goto
+    path: https://lca-dev.cirrus.thenbs.cloud/en/gb/projects/overview/74685094-d374-4690-8c38-105f218b6167/assessment/59242237-9305-422f-9374-2828d29d47f5
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Expand all rows
+    settle_ms: 1000
+  - action: click
+    locator:
+      css: button
+      nth: 126
+    settle_ms: 800
+  - action: click
+    locator:
+      role: menuitem
+      name: Edit details
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: button
+      name: Build composite assembly
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: button
+      name: Next
+    settle_ms: 1000
+  - action: scroll_to
+    locator:
+      text: '26'
+    say: On the composite details step there are new A4 and A5 fields, each with its
+      own Override checkbox. They behave just like the layered ones.
+    settle_ms: 800
+  - action: scroll_to
+    locator:
+      text: kg
+    say: The difference is that, because composites have two units, each stage has
+      its own Unit dropdown rather than one shared unit. That matches how A1-A3 already
+      worked on this page.
+    settle_ms: 600
+  - action: scroll_to
+    locator:
+      text: '26'
+    settle_ms: 800
+  - action: scroll_to
+    locator:
+      text: A5
+    settle_ms: 700
+  - action: scroll_to
+    locator:
+      testid: calculation-breakdown
+    settle_ms: 700
+  - action: scroll_to
+    locator:
+      text: A5
+    settle_ms: 800
+  - action: dwell
+    say: Override works the same way. Unchecked fields are filled in from the build
+      step for the selected unit. Ticking Override on one stage makes only that stage
+      editable.
+  - action: dwell
+    say: 'The calculation underneath is the combined component again: one row per
+      stage per unit.'
+version: 1

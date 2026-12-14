@@ -26,6 +26,22 @@ from .db import Database, Share, hash_viewer_ip, verify_share_password
 logger = logging.getLogger(__name__)
 
 _STATIC_DIR = Path(__file__).parent / "static"
+_ASSET_REF = re.compile(r'(?P<attr>src|href)="(?P<path>/static/[\w./-]+\.(?:js|css))"')
+
+
+def _stamp_assets(html: str) -> str:
+    """Append ?v=<mtime> to /static/*.js and *.css refs, so an edited asset
+    can never be served from a stale browser cache."""
+
+    def stamp(m: "re.Match[str]") -> str:
+        asset = _STATIC_DIR / m.group("path")[len("/static/") :]
+        if not asset.exists():
+            return m.group(0)
+        return f'{m.group("attr")}="{m.group("path")}?v={int(asset.stat().st_mtime)}"'
+
+    return _ASSET_REF.sub(stamp, html)
+
+
 _FLOW_SUFFIX = ".demoflow.yaml"
 
 
@@ -38,6 +54,23 @@ class GenerateRequest(BaseModel):
     tasks: list[GenerateTask] = Field(min_length=1)
     max_steps: int = 14
     polish: bool = True
+
+
+class ScriptRenderOptions(BaseModel):
+    sprint: int | None = None
+    captions: bool = True
+    bookends: bool = True
+    provider: str | None = None
+
+
+class ScriptGenerateRequest(BaseModel):
+    script: str = Field(min_length=1)   # presenter script markdown (see demo/script.py)
+    name: str = Field(min_length=1)     # flow stem; the script is saved as scripts/<name>.md
+    sections: list[int] | None = None   # regenerate only these section numbers
+    max_steps: int | None = None        # per section; None sizes it to the section
+    parallel: int = Field(default=4, ge=1, le=8)  # sections generated at once
+    render: ScriptRenderOptions | None = None     # set: also record the video in the same job
+
 
 
 class RenderRequest(BaseModel):
@@ -161,11 +194,11 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
         except DemoNarratorError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    def _tracker(profile: Any) -> Any:
+    def _tracker(profile: Any, team: str | None = None) -> Any:
         from ..trackers import tracker_from_profile
 
         try:
-            return tracker_from_profile(profile)
+            return tracker_from_profile(profile, team=team)
         except DemoNarratorError as exc:
             raise HTTPException(502, str(exc)) from exc
 
@@ -243,9 +276,25 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
         path.write_text(text, encoding="utf-8")
         return {"name": name, "created": path.name}
 
+    @app.get("/api/projects/{project}/teams")
+    def list_teams(project: str) -> list[dict[str, Any]]:
+        """Teams in the tracker project, with the profile's team flagged as the
+        default the picker starts on."""
+        prof = _profile(project)
+        tracker = _tracker(prof)
+        try:
+            teams = tracker.list_teams()
+        except DemoNarratorError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        configured = (getattr(getattr(prof, "issue_tracker", None), "team", "") or "").lower()
+        return [
+            {"name": t.name, "description": t.description, "default": t.name.lower() == configured}
+            for t in teams
+        ]
+
     @app.get("/api/projects/{project}/sprints")
-    def list_sprints(project: str) -> list[dict[str, Any]]:
-        tracker = _tracker(_profile(project))
+    def list_sprints(project: str, team: str | None = None) -> list[dict[str, Any]]:
+        tracker = _tracker(_profile(project), team)
         try:
             sprints = tracker.list_sprints()
         except DemoNarratorError as exc:
@@ -253,8 +302,8 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
         return [{"name": s.name, "path": s.path, "timeframe": s.timeframe} for s in sprints]
 
     @app.get("/api/projects/{project}/sprints/{sprint}/work-items")
-    def list_work_items(project: str, sprint: str) -> list[dict[str, Any]]:
-        tracker = _tracker(_profile(project))
+    def list_work_items(project: str, sprint: str, team: str | None = None) -> list[dict[str, Any]]:
+        tracker = _tracker(_profile(project), team)
         try:
             items = tracker.list_work_items(sprint)
         except DemoNarratorError as exc:
@@ -477,6 +526,48 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
             for t in req.tasks
         ]
         return {"jobs": [j.id for j in jobs]}
+
+    @app.post("/api/projects/{project}/script/parse")
+    def parse_script_preview(project: str, req: HintRequest) -> dict[str, Any]:
+        """What a presenter script will become — beats, cues, opening and wrap-up —
+        before spending a generation on it."""
+        from ..demo.script import parse_script
+
+        _profile(project)
+        try:
+            script = parse_script(req.text)
+        except DemoNarratorError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {
+            "title": script.title,
+            "intro": script.intro,
+            "outro": script.outro,
+            "sections": [
+                {"number": s.number, "title": s.title, "task": s.task,
+                 "directions": s.directions, "cues": s.cues}
+                for s in script.sections
+            ],
+        }
+
+    @app.post("/api/projects/{project}/generate-script")
+    def start_generate_script(project: str, req: ScriptGenerateRequest) -> dict[str, Any]:
+        from ..demo.script import parse_script
+
+        prof = _profile(project)
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", req.name).strip("-.")
+        if not name:
+            raise HTTPException(422, "name must contain letters or digits")
+        try:
+            parse_script(req.script)  # reject a malformed script now, not minutes into a job
+        except DemoNarratorError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        job = db.create_job(
+            "generate_script",
+            {"project": prof.name, "name": name, "script": req.script,
+             "sections": req.sections, "max_steps": req.max_steps, "parallel": req.parallel,
+             "render": req.render.model_dump() if req.render else None},
+        )
+        return {"job": job.id, "flow": name}
 
     @app.post("/api/projects/{project}/session/refresh")
     def refresh_session(project: str) -> dict[str, Any]:
@@ -716,12 +807,14 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
         if not flows:
             raise HTTPException(422, "no flows selected")
         per_flow: list[dict[str, Any]] = []
+        loaded = []
         for name in flows:
             path = _flow_path(prof.name, name)
             try:
                 flow = load_flow(path)
             except DemoNarratorError as exc:
                 raise HTTPException(422, str(exc)) from exc
+            loaded.append(flow)
             steps = [s for beat in flow.beats for s in beat.steps]
             narrated = [s for s in steps if s.say]
             per_flow.append(
@@ -735,8 +828,17 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
                     "seconds": round(sum(_say_seconds(s) for s in steps), 1),
                 }
             )
-        # Bookends are a generated title and outro card, ~4s each.
-        bookend_sec = 8.0 if bookends else 0.0
+        # Bookends are a title and an outro card: ~4s each with the generated lines,
+        # or as long as a script's own opening / wrap-up takes to say (+1s card pad).
+        def _card_sec(say: str | None) -> float:
+            if say is None:
+                return 4.0
+            words = len(say.split())
+            return words / _WORDS_PER_SEC + 1.0 if words else 2.5
+
+        intro = next((f.intro_say for f in loaded if f.intro_say is not None), None)
+        outro = next((f.outro_say for f in reversed(loaded) if f.outro_say is not None), None)
+        bookend_sec = round(_card_sec(intro) + _card_sec(outro), 1) if bookends else 0.0
         total = sum(f["seconds"] for f in per_flow) + bookend_sec
         return {
             "flows": per_flow,
@@ -955,7 +1057,12 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
             raise HTTPException(404, "job not found")
         if job.status not in ("failed", "cancelled"):
             raise HTTPException(409, f"only failed/cancelled jobs can be retried (is {job.status})")
-        new = db.create_job(job.kind, job.params)
+        params = dict(job.params)
+        if job.kind == "generate_script":
+            # keep the sections that were saved before it stopped (a usage limit
+            # usually): regenerating them would spend the same budget again
+            params["resume"] = True
+        new = db.create_job(job.kind, params)
         return {"job": new.id}
 
     @app.post("/api/jobs/{job_id}/cancel")
@@ -983,8 +1090,17 @@ def create_app(config: AppConfig, secrets: Secrets, db: Database) -> FastAPI:
         app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
         @app.get("/", include_in_schema=False)
-        def index() -> FileResponse:
-            return FileResponse(_STATIC_DIR / "index.html")
+        def index() -> HTMLResponse:
+            """The shell, with ?v=<mtime stamp> on its assets.
+
+            StaticFiles sends no Cache-Control, so browsers cache app.js
+            heuristically and keep running an old build after an edit. Stamping
+            the URLs makes every change a new URL; the shell itself is marked
+            no-store so the new stamp is always picked up."""
+            html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+            return HTMLResponse(
+                _stamp_assets(html), headers={"Cache-Control": "no-store, must-revalidate"}
+            )
 
         @app.get("/s/{token}", include_in_schema=False)
         def share_page(token: str) -> HTMLResponse:

@@ -1,0 +1,52 @@
+# Generated flow for UI - Consolidated association details & connection chip. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/task-95398-generated.demoflow.yaml
+
+name: task-95398-generated
+title: UI - Consolidated association details & connection chip
+project: lca-tool
+locale: en
+beats:
+- task: 95398
+  title: UI - Consolidated association details & connection chip
+  steps:
+  - action: goto
+    path: /
+    settle_ms: 1200
+  - action: wait_for
+    locator:
+      testid: loading-spinner
+      nth: 0
+    state: hidden
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: link
+      name: khalidproject
+    say: Opening a project to locate a carbon assessment with the NBS Chorus connection
+      panel.
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: link
+      name: Carbon assessment
+    say: Opening the carbon assessment reveals the NBS Chorus connection panel.
+    settle_ms: 1200
+  - action: highlight
+    locator:
+      testid: associated-specifications
+    say: The connection panel anchors the associated specifications, showing object
+      counts, project details, and sync times.
+    settle_ms: 600
+  - action: click
+    locator:
+      role: button
+      name: Connect NBS Chorus
+    say: Signing in to Chorus connects the account to the panel.
+    settle_ms: 1200
+  - action: highlight
+    locator:
+      testid: associated-specifications
+    say: The chip switches to "Signed in" with a green dot, and the specification
+      rows become active.
+    settle_ms: 900
+version: 1

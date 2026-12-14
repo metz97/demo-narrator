@@ -141,3 +141,208 @@ def test_regenerate_say_validates_the_submitted_flow(client: TestClient) -> None
         json={"flow": {"name": "x", "project": "p", "beats": "nope"}},
     )
     assert res.status_code == 422
+
+
+# -- tracker pickers: team + sprint -----------------------------------------
+
+
+@pytest.fixture()
+def tracker_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, list]:
+    """A project with an issue_tracker, and a recorder for the team passed in."""
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    (profiles / "test-app.yaml").write_text(
+        "name: test-app\nbase_url: http://localhost:1\ndefault_locale: en\n"
+        "issue_tracker:\n  provider: azure_devops\n"
+        "  organization: https://dev.azure.com/acme\n  project: Cirrus\n  team: LCA\n",
+        encoding="utf-8",
+    )
+
+    from demo_narrator.trackers.azure_devops import Sprint, Team, WorkItemSummary
+
+    calls: list = []
+
+    class _FakeTracker:
+        def list_teams(self):
+            return [Team(id="1", name="LCA", description="LCA dev"),
+                    Team(id="2", name="Giraffes", description="")]
+
+        def list_sprints(self):
+            return [Sprint(id="a", name="Sprint 174", path="Cirrus\\Sprint 174", timeframe="current")]
+
+        def list_work_items(self, sprint):
+            return [WorkItemSummary(id=1, title="Copy", state="Done", work_item_type="PBI",
+                                    iteration_path="Cirrus\\Sprint 174")]
+
+    def _fake_factory(profile, *, pat=None, team=None):
+        calls.append(team)
+        return _FakeTracker()
+
+    monkeypatch.setattr("demo_narrator.trackers.tracker_from_profile", _fake_factory)
+    cfg = AppConfig(workspace_root=str(tmp_path))
+    return TestClient(create_app(cfg, Secrets(), Database(tmp_path / "server.db"))), calls
+
+
+def test_teams_endpoint_flags_the_profile_team(tracker_client: tuple[TestClient, list]) -> None:
+    client, _ = tracker_client
+    teams = client.get("/api/projects/test-app/teams").json()
+    assert [t["name"] for t in teams] == ["LCA", "Giraffes"]
+    assert [t["default"] for t in teams] == [True, False]
+    assert teams[0]["description"] == "LCA dev"
+
+
+def test_sprints_and_work_items_pass_the_selected_team(
+    tracker_client: tuple[TestClient, list],
+) -> None:
+    client, calls = tracker_client
+    client.get("/api/projects/test-app/teams")           # team listing uses the profile's team
+    client.get("/api/projects/test-app/sprints?team=Giraffes")
+    client.get("/api/projects/test-app/sprints/Sprint%20174/work-items?team=Giraffes")
+    assert calls == [None, "Giraffes", "Giraffes"]
+
+
+def test_omitted_team_falls_back_to_the_profile(tracker_client: tuple[TestClient, list]) -> None:
+    client, calls = tracker_client
+    client.get("/api/projects/test-app/sprints")
+    client.get("/api/projects/test-app/sprints?team=")
+    # None = "use the profile's team"; "" = "project default, no team scoping"
+    assert calls == [None, ""]
+
+
+# -- asset cache-busting -----------------------------------------------------
+
+
+def test_index_stamps_assets_and_forbids_caching(client: TestClient) -> None:
+    """Without this, browsers keep running an old app.js after an edit."""
+    res = client.get("/")
+    assert "no-store" in res.headers["cache-control"]
+    body = res.text
+    assert 'src="/static/app.js?v=' in body
+    assert 'href="/static/style.css?v=' in body
+    assert 'src="/static/app.js"' not in body  # no unstamped ref left behind
+
+
+def test_asset_stamp_changes_when_the_file_changes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re as _re
+
+    from demo_narrator.server import app as server_app
+
+    stamp = lambda: _re.search(r"app\.js\?v=(\d+)", client.get("/").text).group(1)
+    before = stamp()
+    real_stat = Path.stat
+
+    def newer(self, *a, **kw):  # bump app.js's mtime by a day
+        st = real_stat(self, *a, **kw)
+        if self.name == "app.js":
+            return type("S", (), {"st_mtime": st.st_mtime + 86400})()
+        return st
+
+    monkeypatch.setattr(server_app.Path, "stat", newer)
+    assert stamp() != before
+
+
+def test_unknown_asset_ref_is_left_alone() -> None:
+    from demo_narrator.server.app import _stamp_assets
+
+    html = '<script src="/static/nope.js"></script>'
+    assert _stamp_assets(html) == html
+
+
+def test_estimate_times_a_scripts_own_opening_and_wrap_up(client: TestClient, tmp_path: Path) -> None:
+    import yaml
+
+    scripted = {**_FLOW, "name": "scripted", "intro_say": " ".join(["word"] * 23), "outro_say": ""}
+    flows = tmp_path / "profiles" / "test-app" / "flows"
+    (flows / "scripted.demoflow.yaml").write_text(yaml.safe_dump(scripted), encoding="utf-8")
+    est = client.get("/api/projects/test-app/estimate", params={"flows": ["scripted"]}).json()
+    # 23 words at 2.3 w/s + the 1s card pad; an empty wrap-up is a 2.5s silent card
+    assert est["bookend_sec"] == pytest.approx(11.0 + 2.5, abs=0.05)
+
+
+def test_script_parse_previews_the_beats(client: TestClient) -> None:
+    text = "## Intro\nHello.\n\n## 2. Tile *(#6 – 97481)*\n*[open it]*\nLook.\n"
+    body = client.post("/api/projects/test-app/script/parse", json={"text": text}).json()
+    assert body["intro"] == "Hello."
+    assert body["sections"] == [
+        {"number": 2, "title": "Tile", "task": 97481, "directions": ["open it"], "cues": ["Look."]}
+    ]
+    bad = client.post("/api/projects/test-app/script/parse", json={"text": "no sections"})
+    assert bad.status_code == 422
+
+
+def test_generate_script_queues_one_job_and_rejects_bad_scripts(client: TestClient) -> None:
+    ok = client.post(
+        "/api/projects/test-app/generate-script",
+        json={"script": "## A\n*[do]*\nSay.\n", "name": "my demo!"},
+    ).json()
+    assert ok["flow"] == "my-demo"
+    job = client.get(f"/api/jobs/{ok['job']}").json()
+    assert job["kind"] == "generate_script"
+    bad = client.post(
+        "/api/projects/test-app/generate-script", json={"script": "## A\nOnly talk.\n", "name": "x"}
+    )
+    assert bad.status_code == 422
+
+
+def test_generate_script_can_queue_the_video_render_too(client: TestClient) -> None:
+    ok = client.post(
+        "/api/projects/test-app/generate-script",
+        json={"script": "## A\n*[do]*\nSay.\n", "name": "demo", "parallel": 6,
+              "render": {"sprint": 180, "captions": False}},
+    ).json()
+    params = client.get(f"/api/jobs/{ok['job']}").json()["params"]
+    assert params["parallel"] == 6
+    assert params["render"] == {"sprint": 180, "captions": False, "bookends": True, "provider": None}
+    too_many = client.post(
+        "/api/projects/test-app/generate-script",
+        json={"script": "## A\n*[do]*\nSay.\n", "name": "demo", "parallel": 20},
+    )
+    assert too_many.status_code == 422
+
+
+def test_script_job_renders_the_flow_it_generated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from demo_narrator.demo import runner, script as script_mod
+    from demo_narrator.demo.models import Beat, FlowSpec, Step
+    from demo_narrator.server import jobs
+
+    seen: dict[str, object] = {}
+
+    def fake_generate(profile, script, backend, **kw):  # type: ignore[no-untyped-def]
+        seen["parallel"] = kw["parallel"]
+        flow = FlowSpec(name=kw["name"], project="test-app", beats=[Beat(steps=[Step(action="dwell")])])
+        return flow, kw["flows_dir"] / f"{kw['name']}.demoflow.yaml"
+
+    def fake_render(ctx, profile, flow, opts):  # type: ignore[no-untyped-def]
+        seen["rendered"], seen["opts"] = flow.name, opts
+        return {"render_id": 7, "duration_sec": 600.0}
+
+    monkeypatch.setattr(script_mod, "generate_script_flow", fake_generate)
+    monkeypatch.setattr(runner, "ensure_session", lambda profile: None)
+    monkeypatch.setattr(jobs, "_render_flow", fake_render)
+    monkeypatch.setattr("demo_narrator.demo.decision.create_decision_backend", lambda c, s: None)
+
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    (profiles / "test-app.yaml").write_text("name: test-app\nbase_url: http://localhost:1\n", encoding="utf-8")
+    db = Database(tmp_path / "server.db")
+    job = db.create_job("generate_script", {
+        "project": "test-app", "name": "demo", "script": "## A\n*[do]*\nSay.\n",
+        "parallel": 3, "render": {"captions": False},
+    })
+    ctx = jobs.JobContext(job, db, AppConfig(workspace_root=str(tmp_path)), Secrets())
+    result = jobs._handle_generate_script(ctx)
+    assert seen == {"parallel": 3, "rendered": "demo", "opts": {"captions": False}}
+    assert result["render_id"] == 7 and result["flow"] == "demo"
+    assert (profiles / "test-app" / "scripts" / "demo.md").exists()  # the script is kept for reruns
+
+
+def test_retrying_a_script_job_resumes_instead_of_starting_over(client: TestClient, tmp_path: Path) -> None:
+    job = client.post(
+        "/api/projects/test-app/generate-script", json={"script": "## A\n*[do]*\nSay.\n", "name": "d"}
+    ).json()["job"]
+    Database(tmp_path / "server.db").finish_job(job, error="Claude error: You've hit your session limit")
+    retried = client.post(f"/api/jobs/{job}/retry").json()["job"]
+    new = client.get(f"/api/jobs/{retried}").json()
+    assert new["kind"] == "generate_script" and new["params"]["resume"] is True

@@ -1,0 +1,81 @@
+# Generated flow for Copy & paste an object. Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/a4-a5-modules/section-09.demoflow.yaml
+
+name: a4-a5-modules-section-09
+title: Copy & paste an object
+project: lca-tool
+locale: en
+beats:
+- task: 96636
+  title: Copy & paste an object
+  card_say: ''
+  steps:
+  - action: goto
+    path: https://lca-dev.cirrus.thenbs.cloud/en/gb/projects/overview/74685094-d374-4690-8c38-105f218b6167/assessment/59242237-9305-422f-9374-2828d29d47f5
+    settle_ms: 1200
+  - action: highlight
+    locator:
+      role: checkbox
+      name: Select composite demo
+      nth: 0
+    say: Finally, copy and paste. Users can already copy whole carbon assessments
+      and individual objects. We've made sure A4 and A5 come along correctly.
+    settle_ms: 600
+  - action: click
+    locator:
+      css: button
+      nth: 126
+    say: I'll copy the individual objects.
+    settle_ms: 800
+  - action: click
+    locator:
+      role: menuitem
+      name: Copy to...
+    settle_ms: 800
+  - action: click
+    locator:
+      role: combobox
+      name: Search projects...
+    settle_ms: 800
+  - action: click
+    locator:
+      role: option
+      name: khalidproject
+    settle_ms: 800
+  - action: click
+    locator:
+      role: button
+      name: Open
+    settle_ms: 1000
+  - action: click
+    locator:
+      role: option
+      name: khalidproject
+    settle_ms: 800
+  - action: fill
+    locator:
+      css: input
+      nth: 31
+    value: 6.1 Prefabricated Buildings & Units
+    settle_ms: 800
+  - action: press
+    locator:
+      css: input
+      nth: 31
+    keys: Enter
+    settle_ms: 1000
+  - action: fill
+    locator:
+      css: input
+      nth: 31
+    value: 6.1 Prefabricated Buildings & Units
+    settle_ms: 800
+  - action: fill
+    locator:
+      css: input
+      nth: 31
+    value: Prefabricated
+    settle_ms: 1000
+  - action: dwell
+    say: 'In the copy: Every object''s A4 and A5 values came across along with A1-A3.'
+version: 1

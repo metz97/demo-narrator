@@ -82,5 +82,47 @@ feature_map:
   classifications: /browse/classifications
   epd_certificate: /epd/:slug/:objectId
   whats_new: /whats-new
+embedded_apps:
+- name: Chorus
+  # NimbusFrame renders <iframe title="Nimbus frame"> (lca-tool web: app/components/nimbus-frame)
+  frame: iframe[title="Nimbus frame"]
+  description: NBS Chorus specification editor (nimbus-app) shown in the assessment's side
+    panel; lca-tool object rows link to its specifications and clauses.
+  # Chorus signs in through an NBS ID pop-up while in the iframe. Recognised by URL
+  # automatically; list the NBS ID host here to be exact, e.g. [id.thenbs.com].
+  auth_hosts: []
+  # The manual login (demo-auth --show-browser / "Manual login" in the UI) opens this
+  # assessment ("Sample Project 1" / "tes"), connects the Chorus panel, and waits for
+  # you to click "Sign in" in it and log in to NBS ID in the pop-up — once.
+  warmup_path: /gb/projects/overview/c1f9101c-8c1a-447b-a323-8a8673d57162/assessment/1aeedd6f-f7c6-4d38-91d0-48ea584cb9bb
+  open_steps:
+  - action: click
+    locator:
+      role: button
+      name: Connect NBS Chorus
+    settle_ms: 3000
+  signed_out_text: Sign in to NBS Chorus
+  # Clicked by the engine when Chorus shows its public landing page. The NBS ID
+  # pop-up then completes silently from the session saved by the manual login.
+  sign_in_steps:
+  - action: click
+    locator:
+      role: button
+      name: Sign in to NBS Chorus
+      frame: iframe[title="Nimbus frame"]
+    settle_ms: 1500
+  # after sign-in Chorus asks which licence role to use; Writer is preselected
+  - action: click
+    locator:
+      role: button
+      name: Enter as writer
+      frame: iframe[title="Nimbus frame"]
+    settle_ms: 2000
+  - action: click
+    locator:
+      role: button
+      name: deny cookies
+      frame: iframe[title="Nimbus frame"]
+    settle_ms: 500
 glossary_path: profiles/lca-tool/glossary.json
 style_path: profiles/lca-tool/style.md

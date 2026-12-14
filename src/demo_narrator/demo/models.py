@@ -44,6 +44,14 @@ class Locator(BaseModel):
     css: str | None = None
     nth: int | None = None
     within: "Locator | None" = None
+    # The element lives inside an <iframe>: CSS selector of that iframe (a list
+    # for nested frames, outermost first). Not a strategy — it scopes the one above.
+    frame: str | list[str] | None = None
+
+    def frame_chain(self) -> list[str]:
+        if self.frame is None:
+            return []
+        return [self.frame] if isinstance(self.frame, str) else list(self.frame)
 
     @model_validator(mode="after")
     def _one_strategy(self) -> "Locator":
@@ -95,6 +103,9 @@ class Beat(BaseModel):
 
     task: int | None = None
     title: str = ""
+    # Narration for this beat's section card. None = the generated "Next: <title>."
+    # line; "" = a silent card (a script's own narration already introduces the beat).
+    card_say: str | None = None
     steps: list[Step]
 
 
@@ -115,6 +126,10 @@ class FlowSpec(BaseModel):
     project: str
     locale: str | None = None
     viewport: Viewport | None = None
+    # Narration for the intro/outro cards. None = the generated default lines; set
+    # when a presenter script supplies its own opening and wrap-up.
+    intro_say: str | None = None
+    outro_say: str | None = None
     beats: list[Beat]
 
     def flat_steps(self) -> list[tuple[int | None, Step]]:

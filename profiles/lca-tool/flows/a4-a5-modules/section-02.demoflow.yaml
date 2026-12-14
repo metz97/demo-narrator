@@ -1,0 +1,102 @@
+# Generated flow for Object from library — product tile & "All declared modules". Review before running:
+#   demo-narrator demo --project lca-tool --flow profiles/lca-tool/flows/a4-a5-modules/section-02.demoflow.yaml
+
+name: a4-a5-modules-section-02
+title: Object from library — product tile & "All declared modules"
+project: lca-tool
+locale: en
+beats:
+- task: 97481
+  title: Object from library — product tile & "All declared modules"
+  card_say: ''
+  steps:
+  - action: goto
+    path: https://lca-dev.cirrus.thenbs.cloud/en/gb/projects/overview/74685094-d374-4690-8c38-105f218b6167/assessment/59242237-9305-422f-9374-2828d29d47f5
+    settle_ms: 1200
+  - action: click
+    locator:
+      role: button
+      name: Add
+      nth: 30
+    settle_ms: 800
+  - action: click
+    locator:
+      role: menuitem
+      name: Object from library
+    settle_ms: 800
+  - action: fill
+    locator:
+      testid: search-input-desktop
+    value: Matrix
+    say: Let's start in the library search, where users find products, search “Matrix”
+    settle_ms: 1000
+  - action: press
+    locator:
+      testid: search-input-desktop
+    keys: Enter
+    settle_ms: 1200
+  - action: highlight
+    locator:
+      testid: product-search-item
+      nth: 0
+    say: The first thing you'll notice is the label on the product tile. It now says
+      A1-A5 instead of A1-A3.
+    settle_ms: 800
+  - action: scroll_to
+    locator:
+      testid: product-search-item
+      nth: 0
+    settle_ms: 800
+  - action: hover
+    locator:
+      role: button
+      name: Show module details
+      nth: 0
+    say: Next to the value there's a small question-mark icon. When I hover, the cursor
+      shows it's clickable.
+    settle_ms: 800
+  - action: click
+    locator:
+      role: button
+      name: Show module details
+      nth: 0
+    say: This is the "All declared modules" popover. The header shows how many modules
+      the product declares, in this case three. There's one row per stage, and the
+      "Total, all modules" row at the bottom matches the A1-A5 figure on the tile.
+    settle_ms: 800
+  - action: fill
+    locator:
+      testid: search-input-desktop
+    value: Matrix
+    settle_ms: 800
+  - action: press
+    locator:
+      testid: search-input-desktop
+    keys: Enter
+    settle_ms: 1000
+  - action: fill
+    locator:
+      testid: search-input-desktop
+    value: Matrix
+    settle_ms: 800
+  - action: press
+    locator:
+      testid: search-input-desktop
+    keys: Enter
+    settle_ms: 1200
+  - action: fill
+    locator:
+      testid: search-input-desktop
+    value: Matrix
+    settle_ms: 800
+  - action: dwell
+    say: There's also a small layout change. The variant badge, this "+2", has moved
+      from beside the carbon value to directly under the product title. That gives
+      us room for more icons there later.
+  - action: dwell
+    say: Now an edge case. This product only declares A1-A3. The label still says
+      A1-A5, for consistency, and the total sums whatever stages are available. In
+      the popover, the missing stages show a dash, not a blank and not a zero. We
+      only show zero when the EPD actually declares zero. That difference matters
+      for anyone reviewing the data.
+version: 1

@@ -64,6 +64,34 @@ class AuthConfig(BaseModel):
     sign_in_path: str = "/sign-in"
 
 
+class EmbeddedApp(BaseModel):
+    """Another web app shown inside this one in an <iframe> (e.g. Chorus in lca-tool).
+
+    Only used to recognise the frame and its sign-in pop-up; frames are read and
+    driven without any of this, it just makes the demo smoother and the digest
+    clearer."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str                                   # what the narration calls it: "Chorus"
+    frame: str | None = None                    # CSS selector of its <iframe>
+    origin: str | None = None                   # its origin, e.g. https://chorus.example.com
+    # Identity-server hosts its sign-in pop-up opens on. Optional: sign-in pop-ups
+    # are also recognised by URL (/authorize, /login, ...).
+    auth_hosts: list[str] = Field(default_factory=list)
+    # A locale-free app path where the iframe loads, visited during a manual login
+    # so the embedded app gets signed in (and its session saved) once.
+    warmup_path: str | None = None
+    # Steps that reveal the iframe on the warm-up page (e.g. click "Connect NBS Chorus").
+    open_steps: list[Step] = Field(default_factory=list)
+    # Text/label shown inside the frame while signed OUT; the warm-up waits for it to go.
+    signed_out_text: str | None = None
+    # Steps (locators carrying `frame:`) that start the embedded app's sign-in when
+    # it shows `signed_out_text`. The engine runs them itself; with a live IdP
+    # session the pop-up completes on its own, so no one types credentials.
+    sign_in_steps: list[Step] = Field(default_factory=list)
+    description: str | None = None              # one line of context for the model
+
+
 class Selectors(BaseModel):
     model_config = ConfigDict(extra="forbid")
     test_id_attribute: str = "data-testid"
@@ -100,6 +128,7 @@ class ProjectProfile(BaseModel):
     issue_tracker: IssueTracker | None = None
     source: SourceHints | None = None
     feature_map: dict[str, str] = Field(default_factory=dict)
+    embedded_apps: list[EmbeddedApp] = Field(default_factory=list)
     glossary_path: str | None = None
     style_path: str | None = None
     # Free-form description of the whole app: what it is, key terminology, the

@@ -108,3 +108,74 @@ def test_looks_signed_in_gate_detection() -> None:
     assert ok(prof, "http://localhost:4200/en/callback?code=1") is False  # OAuth bounce
     assert ok(prof, "https://auth.staging.se.hubexo.dev/login?x=1") is False  # external IdP
 
+
+
+def _jwt(exp: int) -> str:
+    """A signature-free JWT — stored_token_expired only reads the claims."""
+    import base64
+    import json
+
+    def seg(obj: dict) -> str:
+        raw = base64.urlsafe_b64encode(json.dumps(obj).encode()).decode()
+        return raw.rstrip("=")
+
+    return f"{seg({'alg': 'none'})}.{seg({'exp': exp})}.sig"
+
+
+def _state(tmp_path: Path, value: str) -> str:
+    import json
+
+    p = tmp_path / "state.json"
+    p.write_text(
+        json.dumps({"origins": [{"origin": "http://app", "localStorage": [
+            {"name": "oauth_token", "value": value}]}]}),
+        encoding="utf-8",
+    )
+    return str(p)
+
+
+def test_stored_token_expired_detects_dead_credentials(tmp_path: Path) -> None:
+    import json
+    import time
+
+    now = int(time.time())
+    # bare JWT
+    assert runner.stored_token_expired(_state(tmp_path, _jwt(now - 60))) is True
+    assert runner.stored_token_expired(_state(tmp_path, _jwt(now + 3600))) is False
+    # JWT nested in an OAuth token response, which is how SPAs actually store it
+    blob = json.dumps({"access_token": _jwt(now - 60), "token_type": "Bearer"})
+    assert runner.stored_token_expired(_state(tmp_path, blob)) is True
+    blob = json.dumps({"access_token": _jwt(now + 3600), "token_type": "Bearer"})
+    assert runner.stored_token_expired(_state(tmp_path, blob)) is False
+
+
+def test_stored_token_expired_is_silent_on_junk(tmp_path: Path) -> None:
+    """Unreadable or token-free state is "not provably dead" — the browser decides."""
+    assert runner.stored_token_expired(str(tmp_path / "missing.json")) is False
+    assert runner.stored_token_expired(_state(tmp_path, "not-a-token")) is False
+    assert runner.stored_token_expired(_state(tmp_path, "a.b.c")) is False
+
+
+def test_expired_token_refreshes_without_opening_a_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An expired token short-circuits session_is_valid: no Playwright launch needed
+    to know the session is dead."""
+    import time
+
+    prof = _profile(tmp_path, with_recipe=False)
+    Path(prof.auth.storage_state).write_text(  # type: ignore[arg-type]
+        _state_json(_jwt(int(time.time()) - 60)), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        runner, "_import_playwright",
+        lambda: pytest.fail("session_is_valid must not launch a browser for a dead token"),
+    )
+    assert runner.session_is_valid(prof, str(prof.auth.storage_state)) is False
+
+
+def _state_json(value: str) -> str:
+    import json
+
+    return json.dumps({"origins": [{"origin": "http://app", "localStorage": [
+        {"name": "oauth_token", "value": value}]}]})

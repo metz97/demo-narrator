@@ -28,6 +28,8 @@ from .runner import run_flow
 logger = logging.getLogger(__name__)
 
 _TARGET_FPS = 25.0  # Playwright records ~25fps; cards + concat are normalised to this.
+_SILENT_CARD_SEC = 2.5  # a card whose narration is "" (a script introduces the beat itself)
+_LEAD_IN_SEC = 0.5      # recording kept before a beat's opening page has finished loading
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,21 @@ def _beat_summary(beat: Beat) -> str:
             text = " ".join(step.say.split())
             return text if len(text) <= 180 else text[:177].rstrip() + "…"
     return ""
+
+
+def card_narrations(
+    flow: FlowSpec, sprint: int | None, features: list[str]
+) -> tuple[str, list[str], str]:
+    """(intro, per-beat section, outro) card narration: the flow's own lines when a
+    script supplied them, else the generated defaults. "" means a silent card."""
+    total = len(flow.beats)
+    intro = flow.intro_say if flow.intro_say is not None else cards.intro_narration(sprint, features)
+    outro = flow.outro_say if flow.outro_say is not None else cards.outro_narration(sprint, features)
+    sections = [
+        beat.card_say if beat.card_say is not None else cards.section_narration(i, total, features[i])
+        for i, beat in enumerate(flow.beats)
+    ]
+    return intro, sections, outro
 
 
 def build_demo(
@@ -120,10 +137,11 @@ def build_demo(
         clip, narr = _card_clip(
             name, html, say, cards_dir, provider, ffmpeg, config, glossary, width, height, captions
         )
-        return clip, [(0.0, say, narr)]
+        return clip, [(0.0, say, narr)] if say else []
 
+    intro_say, section_says, outro_say = card_narrations(flow, sprint, features)
     if bookends:
-        emit(*card("intro", cards.intro_card_html(sprint, features), cards.intro_narration(sprint, features)))
+        emit(*card("intro", cards.intro_card_html(sprint, features), intro_say))
 
     chapters: list[dict[str, Any]] = []
     for i, beat in enumerate(flow.beats):
@@ -135,7 +153,7 @@ def build_demo(
             emit(*card(
                 f"section{i}",
                 cards.section_card_html(i, len(flow.beats), title),
-                cards.section_narration(i, len(flow.beats), title),
+                section_says[i],
             ))
         beat_flow = FlowSpec(
             version=1, name=f"{flow.name}-b{i}", project=flow.project,
@@ -160,7 +178,7 @@ def build_demo(
         })
 
     if bookends:
-        emit(*card("outro", cards.outro_card_html(sprint, features), cards.outro_narration(sprint, features)))
+        emit(*card("outro", cards.outro_card_html(sprint, features), outro_say))
 
     report(on_progress, "assemble", f"{len(segments)} segments")
     final = run_dir / f"{flow.name}-final.mp4"
@@ -190,9 +208,8 @@ def _cost_guard(
 ) -> None:
     says = [st.say for _, st in flow.flat_steps() if st.say]
     if bookends:
-        says.append(cards.intro_narration(sprint, features))
-        says.append(cards.outro_narration(sprint, features))
-        says += [cards.section_narration(i, len(features), t) for i, t in enumerate(features)]
+        intro, sections, outro = card_narrations(flow, sprint, features)
+        says += [s for s in (intro, *sections, outro) if s]
     total = sum(len(apply_glossary(s, glossary)) for s in says)
     logger.info("Demo: %d narrated segments, %s characters, provider %r.", len(says), f"{total:,}", provider.name)
     cap = config.tts.max_tts_characters
@@ -230,13 +247,15 @@ def _render_beat(
         default_timeout_ms=8000,
     )
     info = ffmpeg.video_info(result.video_path)
-    starts = {tm.index: tm.start_sec for tm in result.timings}
+    lead = opening_load_sec(beat_flow, result.timings)
+    starts = {tm.index: tm.start_sec - lead for tm in result.timings}
 
     narrated = out_dir / "narrated.mp4"
     ffmpeg.mux_timed_narration(
         result.video_path, [(n.wav, starts[n.index]) for n in narrations if n.index in starts],
         narrated, crf=a.video_crf, preset=a.video_preset, fps=info.fps,
-        sample_rate=a.audio_sample_rate, audio_bitrate=a.audio_bitrate, duration=info.duration_sec,
+        sample_rate=a.audio_sample_rate, audio_bitrate=a.audio_bitrate,
+        duration=info.duration_sec - lead, trim_start=lead,
     )
 
     body = narrated
@@ -256,12 +275,33 @@ def _render_beat(
     return body, entries
 
 
+def opening_load_sec(beat_flow: FlowSpec, timings: list[Any]) -> float:
+    """Seconds of a beat's recording that only show its opening page loading.
+
+    Every beat opens the app, then its own opening ``goto`` and waits for that
+    page to settle — often 20-40s of a blank or half-rendered screen before the
+    first action. When the beat opens with a ``goto``, the clip starts just
+    before that page is ready instead (``start_sec`` of a step is taken once its
+    action has completed)."""
+    steps = beat_flow.flat_steps()
+    if not steps or steps[0][1].action != "goto" or not timings or timings[0].index != 0:
+        return 0.0
+    return max(0.0, float(timings[0].start_sec) - _LEAD_IN_SEC)
+
+
 def _card_clip(
     name: str, html: str, say: str, cards_dir: Path, provider: TTSProvider, ffmpeg: FFmpeg,
     config: AppConfig, glossary: dict[str, str], width: int, height: int, captions: bool,
 ) -> tuple[Path, float]:
     a = config.assembly
     png = cards.render_card(html, cards_dir / f"{name}.png", width=width, height=height)
+    if not say.strip():  # silent card: the title alone, no voice and nothing to caption
+        clip = cards_dir / f"{name}.mp4"
+        ffmpeg.narrated_still_clip(
+            png, None, clip, duration=_SILENT_CARD_SEC, fps=_TARGET_FPS, crf=a.video_crf,
+            preset=a.video_preset, sample_rate=a.audio_sample_rate, audio_bitrate=a.audio_bitrate,
+        )
+        return clip, 0.0
     wav = cards_dir / f"{name}.wav"
     provider.synthesize(apply_glossary(say, glossary), wav)
     narr = ffmpeg.media_duration(wav)

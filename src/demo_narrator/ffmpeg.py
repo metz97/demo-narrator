@@ -342,15 +342,19 @@ class FFmpeg:
         sample_rate: int,
         audio_bitrate: str,
         duration: float,
+        trim_start: float = 0.0,
     ) -> None:
         """Re-encode ``video`` to H.264 and overlay narration ``clips`` — each a
         (wav, start_sec) placed at its timestamp on one mixed audio track.
 
         Used by demo mode: the recording already has audio-driven pacing, so the
         narration slots in at fixed offsets (no overlap → summed, not ducked).
+        ``trim_start`` drops the source's first seconds (offsets and ``duration``
+        are on the trimmed timeline).
         """
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
-        inputs: list[str] = ["-i", str(video)]
+        seek = ["-ss", f"{trim_start:.3f}"] if trim_start > 0 else []
+        inputs: list[str] = [*seek, "-i", str(video)]
         filt: list[str] = []
         mixed: list[str] = []
         for i, (wav, start) in enumerate(clips, start=1):
